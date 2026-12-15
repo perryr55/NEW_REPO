@@ -1,0 +1,25 @@
+# Secrets
+.env
+secrets/*
+!secrets/.gitkeep
+client_secret*.json
+*_token.json
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Local data
+*.db
+*.db-wal
+*.db-shm
+evals/data/
+evals/results/
+
+# macOS
+.DS_Store
