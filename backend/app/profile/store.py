@@ -12,7 +12,8 @@ import json
 import time
 from collections import defaultdict
 
-from app.profile.verify import CV, SCALARS, scan_mentions, verify_extraction
+from app.matching import qualifications as Q
+from app.profile.verify import ALIASES, CV, SCALARS, STATUSES, scan_mentions, verify_extraction
 from app.skills import background, esco, taxonomy
 from app.skills.link import resolve
 
@@ -103,13 +104,13 @@ def _touched(data: dict) -> set:
     so moving a claim to the right project also clears it from the wrong one."""
     out = set()
     keys = {"projects": ("project", "name", {"description": "description", "tech": "tech", "outcomes": "outcome", "link": "link"}),
-            "experience": ("experience", "org", {"role": "role", "period": "period", "highlights": "highlight"})}
+            "experience": ("experience", "org", {"role": "role", "period": "period", "highlights": "highlight", "kind": "kind"})}
     for section, (etype, name_key, fields) in keys.items():
         for item in data.get(section) or []:
             if isinstance(item, dict) and item.get(name_key):
                 out |= {(etype, item[name_key], f) for k, f in fields.items() if k in item}
     for field in (data.get("candidate") or {}):
-        out.add(("candidate", "me", field))
+        out.add(("candidate", "me", ALIASES.get(field, field)))
     return out
 
 
@@ -123,14 +124,20 @@ def update_from_user(conn, fields: dict, embedder=None) -> dict:
     errors, notes = [], []
     with conn:
         for key, value in fields.items():
+            key = ALIASES.get(key, key)
             if key in SCALARS:
                 try:
                     v = SCALARS[key](value)
                 except (TypeError, ValueError):
                     errors.append(f"{key}: '{value}' is not a {SCALARS[key].__name__}")
                     continue
-                if (key == "cgpa" and not 0 <= v <= 10) or (key == "graduation_year" and not 2015 <= v <= 2040):
-                    errors.append(f"{key}: {v} is out of range")
+                if key == "status":
+                    v = v.lower().strip()
+                if ((key == "cgpa" and not 0 <= v <= 10) or (key == "graduation_year" and not 1980 <= v <= 2040)
+                        or (key.endswith("percent") or key == "percentage") and not 0 <= v <= 100
+                        or (key == "status" and v not in STATUSES)
+                        or (key in ("active_backlogs", "work_experience_years") and v < 0)):
+                    errors.append(f"{key}: {v} is out of range" + (f" (one of {sorted(STATUSES)})" if key == "status" else ""))
                     continue
                 cv_fact = conn.execute("SELECT id, value FROM profile_facts WHERE active=1 AND source='cv' AND "
                                        "entity_type='candidate' AND field=? AND status IN ('source_matched', 'conflicting')",
@@ -176,6 +183,23 @@ def update_from_user(conn, fields: dict, embedder=None) -> dict:
                     _insert_fact(conn, None, {"id": _h(field, name, v), "entity_type": "project", "entity_key": name,
                                               "field": field, "value": v.rstrip("/") if field == "link" else v[:300],
                                               "source": "user", "status": "user_stated"})
+            elif key == "qualifications":
+                items = [value] if isinstance(value, str) else list(value or [])
+                none = not items or all(str(x).strip().lower() in ("none", "no", "") for x in items)
+                parsed = [] if none else [(x, Q.parse(str(x))) for x in items]
+                bad = [x for x, p in parsed if not p]
+                if bad:
+                    errors.append(f"qualifications: not recognised: {bad}. Known: CA, CS, CMA, CFA, FRM, ACCA, CPA, "
+                                  "NISM, actuarial, PMP, Bar Council (with stage and cleared/pursuing).")
+                    continue
+                conn.execute("UPDATE profile_facts SET active=0 WHERE source='user' AND entity_type='qualification'")
+                if none:
+                    _insert_fact(conn, None, {"id": _h("qual", "none"), "entity_type": "qualification", "entity_key": "none",
+                                              "field": "qualification", "value": {"qid": "none"}, "source": "user",
+                                              "status": "user_stated"})
+                for raw, p in parsed:
+                    _insert_fact(conn, None, {"id": _h("qual", raw), "entity_type": "qualification", "entity_key": p["qid"],
+                                              "field": "qualification", "value": p, "source": "user", "status": "user_stated"})
             elif key == "add_skills" and isinstance(value, list):
                 for raw in value:
                     for link in resolve(str(raw), conn=conn, embedder=embedder):
@@ -359,6 +383,7 @@ def view(conn) -> dict:
     queue = review_items(conn)
     return {"has_profile": bool(accepted), "taxonomy": {"esco_imported": esco.available(conn)},
             "candidate": cand, "preferences": prefs, "projects": projects,
+            "qualifications": [f["value"] for f in accepted if f["entity_type"] == "qualification"],
             "experience": jobs, "achievements": achievements, "background": bg["areas"], "skills": bg["skills"],
             "closest_occupations": bg["occupations"],
             "claimable_skills": sorted({f["value"]["name"] for f in accepted if f["field"] == "skill"

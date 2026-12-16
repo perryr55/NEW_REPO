@@ -480,8 +480,12 @@ def submit_cv_extraction(document_id: int, extraction: dict, mode: str = "replac
 
 @mcp.tool
 def update_profile(fields: dict) -> dict:
-    """Save what the user typed: missing facts (name, email, degree, branch,
-    institute, graduation_year, cgpa, cgpa_scale, github_username...),
+    """Save what the user typed: missing facts (name, email, degree,
+    field_of_study (or branch/major), institute, graduation_year, programme_years,
+    cgpa, cgpa_scale, percentage, class10_percent, class12_percent,
+    active_backlogs, status (student/graduate/working), work_experience_years,
+    github_username...), qualifications (["CFA Level I candidate", "CA Inter
+    cleared"] or "none"),
     preferences (target_roles, industries, locations, remote_ok,
     min_stipend_inr_month, stipend_is_hard, availability, notes),
     project_links {project: GitHub URL}, contributions {project: what the user
@@ -577,7 +581,73 @@ def analyze_github_project(project_name: str, url: str = "") -> dict:
         return {"ok": True, **evidence}
     finally:
         conn.close()
+# ---------------- matching ----------------
 
+@mcp.tool
+def match_opportunities(limit: int = 10, include_ineligible: bool = False, include_applied: bool = False) -> dict:
+    """Rank open opportunities for the user: eligibility first (eligible, then
+    needs verification; ineligible hidden unless asked), then fit band (strong,
+    good, stretch), then deadline. Each item: fit 0-100, matched and missing
+    required skills, evidence to cite (projects, internships, articleship,
+    positions, competitions), and what to verify. Needs a profile
+    (get_profile) and opportunities (sync_mailbox). Fit is a heuristic."""
+    from app.matching import service
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        results = service.run(conn, embedder=_embedder_or_none(), include_applied=include_applied)
+        if not results and not conn.execute("SELECT 1 FROM profile_facts WHERE active=1 LIMIT 1").fetchone():
+            return {"ok": False, "error": "No profile yet: build it first (candidate-profile skill)."}
+        hidden = [r for r in results if r["eligibility"]["state"] == "ineligible"]
+        shown = results if include_ineligible else [r for r in results if r["eligibility"]["state"] != "ineligible"]
+        shown = shown[:max(1, min(limit, 30))]
+        service.log_event(conn, [r["opportunity_id"] for r in shown], "shown")
+        audit.log("match_opportunities", shown=len(shown), hidden_ineligible=len(hidden))
+        return {"ok": True, "count": len(shown), "items": [service.brief(r) for r in shown],
+                "hidden_ineligible": 0 if include_ineligible else len(hidden),
+                "note": "Eligibility uses only what postings state; fit weights are starting values, not learned."}
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def explain_match(opportunity_id: str) -> dict:
+    """Full breakdown for one opportunity: each eligibility criterion with the
+    posting's words and the user's fact, matched skills with the user's evidence
+    (and whether they are claimable in a letter), related and missing skills,
+    evidence to cite and why, preference trade-offs, and questions to verify.
+    This is the input for a cover letter."""
+    from app.matching import service
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        res = service.run(conn, embedder=_embedder_or_none(), ids=[opportunity_id], include_applied=True)
+        if not res:
+            return {"ok": False, "error": "Unknown opportunity, or no profile yet."}
+        service.log_event(conn, [opportunity_id], "opened")
+        audit.log("explain_match", opportunity_id=opportunity_id)
+        return {"ok": True, **res[0]}
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def rate_match(opportunity_id: str, rating: int | None = None, label: str = "", note: str = "") -> dict:
+    """Record the user's own judgement of a match: rating 0 (irrelevant) to 4
+    (perfect), and/or a label: applied, interested, not_interested, irrelevant.
+    Only what the user says. Used to evaluate and later tune the ranking."""
+    from app.matching import service
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        out = service.feedback(conn, opportunity_id, rating, label or None, note or None)
+        audit.log("rate_match", opportunity_id=opportunity_id, rating=rating, label=label)
+        return out
+    finally:
+        conn.close()
 
 if __name__ == "__main__":
     mcp.run(transport="stdio", show_banner=False)

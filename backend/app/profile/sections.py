@@ -60,13 +60,14 @@ def section_at(secs: list[Section], pos: int) -> Section:
     return secs[-1]
 
 
-def entity_regions(nt: NormText, secs: list[Section], kind: str, names: list[str],
+def entity_regions(nt: NormText, secs: list[Section], kind: str | tuple, names: list[str],
                    leads: dict[str, str] | None = None) -> dict[str, tuple[int, int] | None]:
     """Region of each named entity inside sections of `kind` (or anywhere, if
     the CV has no such heading). `leads` (e.g. a role title) may start the
     region a little before the name when it precedes it on an earlier line."""
     leads = leads or {}
-    pool = [s for s in secs if s.kind == kind] or [Section(kind, "", 0, len(nt.original))]
+    kinds = (kind,) if isinstance(kind, str) else kind
+    pool = [s for s in secs if s.kind in kinds] or [Section(kinds[0], "", 0, len(nt.original))]
     starts = {}
     for name in names:
         hits = [a for a, _ in nt.find_all(name) if any(s.start <= a < s.end for s in pool)] or \

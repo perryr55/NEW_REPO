@@ -5,7 +5,6 @@ something, how often you reply to this sender, unread, age, already answered),
 and each reason is returned with its points so the ranking can be questioned.
 It is computed at request time because it depends on the clock and on replies.
 """
-import json
 import sqlite3
 import time
 

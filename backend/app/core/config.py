@@ -66,3 +66,7 @@ MAX_CV_PAGES = 10
 CV_STORE = DATA_DIR / "cv"                         # private copies of the CVs the user chose
 GITHUB_API = "https://api.github.com"
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")      # optional: raises the limit from 60 to 5000 requests/hour
+
+# Matching Starting weights, not learned: re-tune onratings in evaluation.
+MATCH_WEIGHTS = {"skills": 0.45, "evidence": 0.25, "interest": 0.15, "preferences": 0.15}
+MATCH_BANDS = [(70, "strong"), (50, "good"), (0, "stretch")]

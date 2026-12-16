@@ -1,11 +1,10 @@
 """Priority inbox: bulk detection, the few-shot classifier and the score."""
-import json
 
 import numpy as np
 
 from app.ingestion.parser import bulk_signals, parse_message
 from app.insights.classify import classify, compute_insights
-from app.insights.priority import priority_inbox, score
+from app.insights.priority import priority_inbox
 from app.retrieval.embeddings import embed_pending, normalise
 from app.storage import repository as repo
 from app.storage.db import connect

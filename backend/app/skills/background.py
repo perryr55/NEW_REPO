@@ -92,7 +92,11 @@ def build(items: list[dict], conn=None) -> dict:
     areas.sort(key=lambda r: -r["score"])
     skills.sort(key=lambda r: -r["score"])
     shown = {r["label"] for r in areas + skills}
-    return {"areas": areas[:25], "skills": skills[:40],
+    detail = {cid: [{"where": _where(it), "via": via, "how": it["assertion"], "source": it.get("source"),
+                     "factor": it.get("factor", 1.0), "contribution": it.get("contribution")}
+                    for _, it, via in sorted(p.values(), key=lambda x: -x[0])[:3]]
+              for cid, p in best.items()}
+    return {"areas": areas[:25], "skills": skills[:40], "scores": scores, "detail": detail, 
             "occupations": occupations(conn, scores) if conn is not None and esco.available(conn) else [],
             "interests": sorted(set(interests.values()) - shown),
             "note": "Scores are heuristic evidence strength (uncalibrated); they show use, not mastery."}

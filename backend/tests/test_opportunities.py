@@ -90,7 +90,7 @@ def test_eligibility_duration_location_skills():
     text = HR_POST["payload"]["parts"][0]["body"]["data"]
     body = parse_message(HR_POST)["message"]["body_clean"]
     e = X.eligibility(body)
-    assert e["graduation_years"] == [2027, 2028] and e["min_cgpa"] == 8.0
+    assert e["graduation_years"] == [2027, 2028] and e["min_cgpa"] == {"value": 8.0, "scale": 10.0}
     assert X.duration(body)["text"] == "2 months"
     assert X.location(body)["cities"] == ["mumbai"]
     assert {"python", "statistics", "machine_learning"} <= set(X.skills(body))
@@ -99,7 +99,6 @@ def test_eligibility_duration_location_skills():
     assert req == {"python": "required", "sql": "required", "pytorch": "desirable", "excel": "mentioned",
                    "data_visualization": "mentioned"}
     assert text  # body was base64 in the fake message
-
 
 def test_job_keys_and_canonical_urls():
     assert job_key("https://www.linkedin.com/comm/jobs/view/3812345678/?trackingId=abc") == "linkedin:3812345678"

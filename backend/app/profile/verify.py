@@ -29,14 +29,22 @@ import hashlib
 import json
 import re
 
+from app.matching import qualifications as Q
 from app.profile.sections import entity_regions, section_at, sections
 from app.profile.textmap import NormText, normalise
 from app.skills import taxonomy
 from app.skills.link import SUPPORT_COS, assertion, resolve, scan_all, support
 
-SCALARS = {"name": str, "email": str, "github_username": str, "linkedin_url": str, "degree": str, "branch": str,
-           "institute": str, "graduation_year": int, "current_year": int, "cgpa": float, "cgpa_scale": float}
-NUMERIC = {"graduation_year", "current_year", "cgpa", "cgpa_scale"}
+SCALARS = {"name": str, "email": str, "github_username": str, "linkedin_url": str, "degree": str,
+           "field_of_study": str, "institute": str, "graduation_year": int, "current_year": int, "cgpa": float,
+           "cgpa_scale": float, "programme_years": int, "percentage": float, "class10_percent": float,
+           "class12_percent": float, "active_backlogs": int, "status": str, "work_experience_years": float}
+NUMERIC = {"graduation_year", "current_year", "cgpa", "cgpa_scale", "programme_years", "percentage",
+           "class10_percent", "class12_percent", "active_backlogs", "work_experience_years"}
+ALIASES = {"branch": "field_of_study", "major": "field_of_study", "specialisation": "field_of_study",
+           "specialization": "field_of_study", "stream": "field_of_study"}
+STATUSES = {"student", "graduate", "working"}
+EXPERIENCE_KINDS = {"job", "internship", "articleship", "research", "position", "volunteering", "competition", "freelance"}
 _NUM_UNIT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(%|x\b|×|ms\b|db\b|k\b|lakh|crore|cr\b|bps|hrs?\b|hours?|days?|stocks|users)?", re.I)
 _TEAM = re.compile(r"\b(?:we|our team|team of|as a team|jointly|together with|co-?authored|co-?developed|group project)\b", re.I)
 
@@ -48,8 +56,12 @@ EXTRACTION_GUIDE = {
         "projects": [{"name": "as in the CV", "description": "1-2 sentences", "evidence": "CV words for the description",
                       "tech": ["tools used in this project"], "outcomes": ["results, CV wording and numbers"],
                       "link": "url or null"}],
-        "experience": [{"org": "...", "role": "...", "period": "...", "highlights": ["..."], "evidence": "..."}],
+        "experience": [{"org": "...", "role": "...", "period": "...", "highlights": ["..."], "evidence": "...",
+                        "kind": "job | internship | articleship | research | position | volunteering | "
+                                "competition | freelance"}],
         "achievements": [{"text": "...", "evidence": "..."}],
+        "qualifications": [{"text": "CV words, e.g. 'CFA Level I Candidate' or 'CA Intermediate (cleared)'",
+                            "evidence": "..."}],
     },
     "rules": [
         "Copy evidence word for word from the CV text.",
@@ -59,6 +71,12 @@ EXTRACTION_GUIDE = {
         "stakeholder management, machine learning for PyTorch work); their evidence must be CV words that show them. "
         "Include skills shown by project and job descriptions, not only the skills section, with used_in set.",
         "Preferences (roles, locations, stipend, availability) are never in a CV: do not fill them.",
+        "field_of_study is the major or branch (Accounting and Finance, Economics, Electrical Engineering).",
+        "Marks: cgpa with cgpa_scale; percentage for a graduation aggregate; class10_percent and class12_percent "
+        "only if the CV states them. Never convert between CGPA and percentage.",
+        "status: student, graduate or working, only if the CV makes it clear.",
+        "experience includes internships, articleship, research, positions of responsibility, volunteering and "
+        "competitions, each with its kind.",
     ],
 }
 
@@ -157,12 +175,13 @@ def _tech_supported(cv, tech, region, conn=None) -> tuple[bool, str | None]:
 
 def verify_extraction(cv: CV, data: dict, conn=None, embedder=None) -> tuple[list[dict], list[str]]:
     facts, problems = [], []
-    allowed = {"candidate", "skills", "projects", "experience", "achievements"}
+    allowed = {"candidate", "skills", "projects", "experience", "achievements", "qualifications"}
     for k in data:
         if k not in allowed:
             problems.append(f"Unknown section '{k}' ignored. Allowed: {sorted(allowed)}.")
 
     for field, item in (data.get("candidate") or {}).items():
+        field = ALIASES.get(field, field)
         if field not in SCALARS:
             problems.append(f"candidate.{field}: unknown field ignored")
             continue
@@ -174,6 +193,12 @@ def verify_extraction(cv: CV, data: dict, conn=None, embedder=None) -> tuple[lis
             facts.append(_fact(cv, "candidate", "me", field, item["value"], item.get("evidence"), None, "unverified",
                                reason=f"'{item['value']}' is not a valid {SCALARS[field].__name__}."))
             continue
+        if field == "status" and str(value).lower() not in STATUSES:
+            facts.append(_fact(cv, "candidate", "me", field, value, item.get("evidence"), None, "unverified",
+                               reason=f"status is one of {sorted(STATUSES)}."))
+            continue
+        if field == "status":
+            value = str(value).lower()
         ev = item.get("evidence") or str(value)
         hits = cv.nt.find_all(ev)
         shown = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
@@ -188,7 +213,8 @@ def verify_extraction(cv: CV, data: dict, conn=None, embedder=None) -> tuple[lis
     projects = [p for p in data.get("projects") or [] if isinstance(p, dict) and p.get("name")]
     jobs = [j for j in data.get("experience") or [] if isinstance(j, dict) and j.get("org")]
     p_regions = entity_regions(cv.nt, cv.secs, "projects", [p["name"] for p in projects])
-    j_regions = entity_regions(cv.nt, cv.secs, "experience", [j["org"] for j in jobs],
+    j_regions = entity_regions(cv.nt, cv.secs, ("experience", "responsibilities", "achievements", "publications"),
+                               [j["org"] for j in jobs],
                                leads={j["org"]: j.get("role") for j in jobs if j.get("role")})
     regions = {**{("project", k): v for k, v in p_regions.items()}, **{("experience", k): v for k, v in j_regions.items()}}
 
@@ -223,6 +249,9 @@ def verify_extraction(cv: CV, data: dict, conn=None, embedder=None) -> tuple[lis
                                reason="This organisation is not in the CV."))
             continue
         facts.append(_fact(cv, "experience", org, "org", org, org, region, "source_matched", method="name_in_cv"))
+        kind = str(j.get("kind") or "").lower()
+        if kind in EXPERIENCE_KINDS:
+            facts.append(_fact(cv, "experience", org, "kind", kind, None, region, "source_matched", method="label"))
         for field in ("role", "period"):
             if j.get(field):
                 span = cv.in_region(j[field], region)
@@ -240,6 +269,20 @@ def verify_extraction(cv: CV, data: dict, conn=None, embedder=None) -> tuple[lis
                                "source_matched" if hits else "unverified",
                                reason=None if hits else "Quote not found in the CV.",
                                attribution="team" if hits and _TEAM.search(cv.sentence(*hits[0])) else None))
+
+    for q in data.get("qualifications") or []:
+        if isinstance(q, dict) and q.get("text"):
+            ev = q.get("evidence") or q["text"]
+            hits = cv.nt.find_all(ev)
+            parsed = Q.parse(ev) or Q.parse(q["text"])
+            if not parsed:
+                facts.append(_fact(cv, "qualification", q["text"], "qualification", {"raw": q["text"]}, ev, None,
+                                   "unverified", reason="Not a recognised professional qualification; add it in your "
+                                                        "own words with update_profile if it matters."))
+                continue
+            facts.append(_fact(cv, "qualification", parsed["qid"], "qualification", parsed, ev, hits[0] if hits else None,
+                               "source_matched" if hits else "unverified",
+                               reason=None if hits else "Quote not found in the CV."))
 
     for s in data.get("skills") or []:
         if not isinstance(s, dict) or not s.get("name"):

@@ -315,6 +315,32 @@ CREATE TABLE IF NOT EXISTS github_evidence (
     fetched_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS match_cache (
+    opportunity_id TEXT PRIMARY KEY,
+    profile_hash   TEXT NOT NULL,
+    opp_hash       TEXT NOT NULL,
+    result         TEXT NOT NULL,
+    computed_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS match_feedback (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    opportunity_id TEXT NOT NULL,
+    rating         INTEGER,
+    label          TEXT,
+    note           TEXT,
+    fit            REAL,
+    components     TEXT,
+    at             INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS match_events (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    opportunity_id TEXT NOT NULL,
+    event          TEXT NOT NULL,
+    at             INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

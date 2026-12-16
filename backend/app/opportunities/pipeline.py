@@ -86,8 +86,8 @@ def _items_for(conn, msg, seg, links) -> list[dict]:
         "url": link["url"] if link else None,
         "url_canonical": canonical_url(link["url"]) if link else None,
         "job_key": job_key(link["url"]) if link else None,
-        "stipend": X.stipends(text), "duration": X.duration(text), "eligibility": X.eligibility(text),
-        "skills": X.skills(text, conn), "requirements": X.requirements(text, conn),
+        "stipend": X.stipends(text), "duration": X.duration(text), "eligibility": X.eligibility(text, seg.effective_ts),
+        "skills": X.skills(text, conn, (org,)), "requirements": X.requirements(text, conn, (org,)),
         "deadline_ts": deadline_ts, "deadline_day": _day(deadline_ts),
         "evidence": {"title": title_ev, "org": org_ev, "deadline": deadline_ev},
     }

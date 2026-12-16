@@ -49,7 +49,7 @@ def test_tool_is_listed_and_callable_in_memory():
     assert {"add_deadlines_to_calendar", "draft_email", "email_system_status",
                             "export_deadlines_ics", "get_email_thread", "priority_inbox", "search_emails",
                             "send_email", "sync_mailbox", "upcoming_deadlines", "send_email", "get_profile", "load_cv", "submit_cv_extraction", "update_profile", "review_profile",
-                            "analyze_github_project", "find_opportunities", "opportunity_detail"} <= set(names)
+                            "analyze_github_project", "find_opportunities", "opportunity_detail", "match_opportunities", "explain_match", "rate_match" } <= set(names)
     assert set(data) == {"system", "gmail", "ollama", "index", "rag_implemented"}
 
 

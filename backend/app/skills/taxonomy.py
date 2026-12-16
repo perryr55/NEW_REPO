@@ -66,6 +66,16 @@ def ancestors(conn, cid: str) -> dict[str, int]:
                     out[anc] = hops + d
     return out
 
+def parents(conn, cid: str) -> set[str]:
+    """Direct broader skills (not groups or categories): used to find siblings
+    such as PyTorch and TensorFlow, both under deep learning."""
+    if is_esco(cid):
+        if conn is None:
+            return set()
+        return {p for p in esco._graph(conn)["parents"].get(cid, []) if esco.kind(conn, p) != "group"}
+    if cid not in catalog.BY_ID:
+        return set()
+    return {p for p in catalog.BY_ID[cid].broader if catalog.BY_ID[p].type != "category"}
 
 def is_area(conn, cid: str) -> bool:
     """Shown as a background area: a curated domain, or an ESCO group two or more levels down."""

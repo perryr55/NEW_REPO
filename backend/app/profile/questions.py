@@ -1,8 +1,9 @@
 """Which questions to ask, and of what kind.
 
 eligibility  facts that decide whether the user can apply at all (batch, degree,
-             branch, availability). Missing ones make eligibility "unknown",
-             never "eligible" or "ineligible".
+             field of study, availability). Missing ones make eligibility "unknown",
+             never "eligible" or "ineligible". Marks, backlogs, qualifications and
+             work experience are asked only when a posting needs them (to_verify).
 preference   not in any CV: roles, industries, cities, stipend (and whether
              it is a hard limit). Always asked; skippable where marked.
 evidence     things that make claims checkable: a GitHub link for a thinly
@@ -11,6 +12,8 @@ evidence     things that make claims checkable: a GitHub link for a thinly
 review       items set aside or ambiguous; answered in review_profile.
 """
 import re
+
+from app.matching.normalize import canonical_degree
 
 THIN_WORDS = 20      # words the CV spends on a project, below which a repo link is worth asking for
 
@@ -29,13 +32,18 @@ def gaps(conn, accepted: list[dict], github: dict) -> dict:
         q.append(_q("name", "eligibility", "What name should appear on your applications?", "Letters and forms."))
     if "email" not in cand:
         q.append(_q("email", "eligibility", "Which email do you use for applications?", "Letters and forms."))
-    for f, text in (("degree", "Which degree are you doing (B.Tech, Dual Degree, M.Sc...)?"),
-                    ("branch", "Which branch or major?"), ("institute", "Which institute?"),
-                    ("graduation_year", "What is your expected graduation year?")):
-        if f not in cand:
-            q.append(_q(f, "eligibility", text, "Postings restrict by batch, degree and branch."))
-    if "cgpa" not in cand:
-        q.append(_q("cgpa", "eligibility", "Your CGPA (and out of 10 or 4)? You can skip this.",
+    for f, text in (("degree", "Which degree are you doing or did you finish (B.Com, BA, B.Sc, BBA, B.Tech, MBA...)?"),
+                    ("field_of_study", "Your major or field of study (e.g. Accounting and Finance, Economics, "
+                                       "Psychology, Electrical Engineering)?"), ("institute", "Which institute?"),
+                    ("graduation_year", "Your graduation year (expected, or the year you finished)?")):
+        if f not in cand and not (f == "field_of_study" and "branch" in cand):
+            q.append(_q(f, "eligibility", text, "Postings restrict by batch, degree and field of study."))
+    deg = canonical_degree(next((f["value"] for f in accepted if f["entity_type"] == "candidate" and f["field"] == "degree"), ""))
+    if deg and deg["years"] is None and deg["class"] == "ug" and "programme_years" not in cand:
+        q.append(_q("programme_years", "eligibility", "Is your degree a 3-year or a 4-year programme?",
+                    "Needed to tell which year of study you are in (NEP degrees run 3 or 4 years)."))
+    if "cgpa" not in cand and "percentage" not in cand:
+        q.append(_q("cgpa", "eligibility", "Your CGPA (out of 10 or 4) or aggregate percentage? You can skip this.",
                     "Only matters where a posting has a cut-off; otherwise eligibility shows 'unknown'.", True))
     if "availability" not in prefs:
         q.append(_q("availability", "eligibility", "When are you available, and for how long (e.g. May-July 2027)?",
@@ -44,7 +52,8 @@ def gaps(conn, accepted: list[dict], github: dict) -> dict:
         q.append(_q("add_skills", "evidence", "I found no skills in your CV. Which tools and methods do you use?",
                     "Matching you to requirements."))
     for f, text, optional in (
-            ("target_roles", "Which kinds of roles do you want (quant research, ML, data science, SDE...)?", False),
+            ("target_roles", "Which kinds of roles do you want (e.g. audit, equity research, product, marketing, "
+                             "data analyst, SDE)?", False),
             ("locations", "Which cities work for you, and is remote fine?", False),
             ("min_stipend_inr_month", "Lowest monthly stipend you'd accept (₹)? Say 0 if any. Is it a hard limit?", False),
             ("industries", "Any preferred industries or company types? You can skip this.", True)):

@@ -192,7 +192,7 @@ CONCEPTS = [
       ["quant_finance", "stochastic_processes"], "Pricing options and other derivatives"),
     C("performance_metrics", "Strategy performance metrics", "method", ["sharpe ratio", "sortino", "drawdown", "information ratio"], ["quant_finance"],
       "Risk-adjusted return measures"),
-    C("valuation", "Financial analysis and valuation", "method", ["valuation", "dcf", "discounted cash flow", "financial modelling", "financial modeling", "financial statements", "equity research", "ratio analysis"],
+    C("valuation", "Financial analysis and valuation", "method", ["valuation", "dcf", "discounted cash flow", "financial modelling", "financial modeling", "financial models", "financial model", "financial statements", "equity research", "ratio analysis"],
       ["finance"], "Analysing companies and estimating value"),
     C("market_microstructure", "Market microstructure", "method", ["market microstructure", "order book", "limit order book", "high-frequency trading", "hft"],
       ["quant_finance"], "How trading mechanics shape prices"),
