@@ -55,3 +55,14 @@ CLASSIFIER_TEMPERATURE = 0.02   # softmax temperature over cosine similarities (
 # Deadlines and calendar
 CALENDAR_ID = "primary"
 ICS_FILE = DATA_DIR / "deadlines.ics"
+
+# Candidate profile
+CV_ALLOWED_DIRS = [Path(p).expanduser() for p in os.getenv(
+    "CV_ALLOWED_DIRS", f"~/Downloads:~/Documents:~/Desktop:{DATA_DIR / 'cv'}").split(":") if p]
+CV_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+MAX_CV_BYTES = 5 * 1024 * 1024
+MAX_CV_CHARS = 30000
+MAX_CV_PAGES = 10
+CV_STORE = DATA_DIR / "cv"                         # private copies of the CVs the user chose
+GITHUB_API = "https://api.github.com"
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")      # optional: raises the limit from 60 to 5000 requests/hour

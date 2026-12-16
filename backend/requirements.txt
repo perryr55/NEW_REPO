@@ -5,3 +5,6 @@ fastmcp>=4.2,<5
 pytest
 numpy
 dateparser
+pypdf>=5
+python-docx>=1.1
+rapidfuzz>=3.9

@@ -30,6 +30,9 @@ replying, or writing a new email.
 - `draft_email`: save a draft. It never sends.
 - `send_email`: asks the user directly to approve one draft, then sends it.
 - `email_system_status`: check setup when something fails.
+- `find_opportunities`: internships, jobs and research roles from email, merged across
+  sources, soonest deadline first. Fields not stated in the email are null.
+- `opportunity_detail`: one opportunity's emails, history and possible duplicates.
 
 ## Procedure
 1. "What's important / what should I reply to?": `sync_mailbox`, then `priority_inbox`.
@@ -46,7 +49,12 @@ replying, or writing a new email.
    what it is, and the evidence sentence; mention `changed_from` if a date moved. Dates
    are read automatically, so say so when the user is about to rely on one. Offer to
    add items that are not `on_calendar`.
-6. Replies: `draft_email(reply_to_message_id=..., body=...)`, show the draft, and
+6. "Any internships / opportunities?": `sync_mailbox`, then `find_opportunities`. For each:
+   title, organisation, deadline and days left, stipend with who it applies to,
+   eligibility, required skills, and whether the user has applied. Say "not stated"
+   for null fields; never fill them from general knowledge. Mention
+   `possible_duplicates` only if asked or if two items look alike.
+7. Replies: `draft_email(reply_to_message_id=..., body=...)`, show the draft, and
    call `send_email` only after the user says to send it.
 
 ## Rules (non-negotiable)

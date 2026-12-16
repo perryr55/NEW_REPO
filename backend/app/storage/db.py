@@ -217,6 +217,104 @@ CREATE TABLE IF NOT EXISTS opportunity_scans (
     scanned_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cv_documents (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    sha256      TEXT NOT NULL UNIQUE,
+    filename    TEXT,
+    stored_path TEXT,
+    text        TEXT NOT NULL,
+    page_starts TEXT,
+    loaded_at   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS profile_facts (
+    id          TEXT PRIMARY KEY,
+    document_id INTEGER REFERENCES cv_documents(id),
+    entity_type TEXT NOT NULL,
+    entity_key  TEXT NOT NULL,
+    field       TEXT NOT NULL,
+    value       TEXT,
+    evidence    TEXT,
+    span_start  INTEGER,
+    span_end    INTEGER,
+    page        INTEGER,
+    status      TEXT NOT NULL,
+    reason      TEXT,
+    method      TEXT,
+    attribution TEXT,
+    source      TEXT NOT NULL,
+    active      INTEGER NOT NULL DEFAULT 1,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_facts_entity ON profile_facts(entity_type, entity_key, field);
+
+CREATE TABLE IF NOT EXISTS skill_mentions (
+    id          TEXT PRIMARY KEY,
+    document_id INTEGER REFERENCES cv_documents(id),
+    entity_type TEXT NOT NULL,
+    entity_key  TEXT NOT NULL,
+    raw         TEXT NOT NULL,
+    context     TEXT,
+    start       INTEGER,
+    skill_id    TEXT,
+    assertion   TEXT NOT NULL,
+    decision    TEXT NOT NULL,
+    method      TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    active      INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS skill_embeddings (
+    skill_id  TEXT NOT NULL,
+    model     TEXT NOT NULL,
+    text_hash TEXT NOT NULL,
+    vector    BLOB NOT NULL,
+    PRIMARY KEY (skill_id, model)
+);
+
+CREATE TABLE IF NOT EXISTS esco_concepts (
+    id          TEXT PRIMARY KEY,
+    uri         TEXT NOT NULL,
+    kind        TEXT NOT NULL,          -- skill | knowledge | group | occupation
+    label       TEXT NOT NULL,
+    alt_labels  TEXT,
+    description TEXT,
+    reuse_level TEXT
+);
+
+CREATE TABLE IF NOT EXISTS esco_labels (
+    norm      TEXT NOT NULL,
+    id        TEXT NOT NULL,
+    preferred INTEGER NOT NULL,
+    words     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_esco_labels ON esco_labels(norm);
+
+CREATE TABLE IF NOT EXISTS esco_broader (
+    child  TEXT NOT NULL,
+    parent TEXT NOT NULL,
+    PRIMARY KEY (child, parent)
+);
+
+CREATE TABLE IF NOT EXISTS esco_occupation_skills (
+    occupation_id TEXT NOT NULL,
+    skill_id      TEXT NOT NULL,
+    relation      TEXT NOT NULL,        -- essential | optional
+    PRIMARY KEY (occupation_id, skill_id)
+);
+
+CREATE TABLE IF NOT EXISTS esco_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS github_evidence (
+    url        TEXT PRIMARY KEY,
+    project    TEXT NOT NULL,
+    data       TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
