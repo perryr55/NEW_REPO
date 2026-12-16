@@ -1,4 +1,0 @@
-{"ts": 1797386650, "tool": "email_system_status"}
-{"ts": 1797386817, "tool": "sync_mailbox", "mode": "incremental", "added": 0, "embedded": 0}
-{"ts": 1797386823, "tool": "search_emails", "query": "internship intern application hiring opportunity", "filters": {"after": "2026-12-01", "before": "2026-12-16", "sender": null, "prefer_recent": false}, "mode": "hybrid", "confidence": "medium", "results": ["1a27bda13e5a267f", "1a275e48eab21197", "1a27bd9905f66a75", "1a26abf0f1b3e6bb", "1a26ad850bc0097e"], "ms": 2092.1}
-{"ts": 1797386823, "tool": "search_emails", "query": "summer internship recruiting interview offer", "filters": {"after": "2026-12-01", "before": "2026-12-16", "sender": null, "prefer_recent": false}, "mode": "hybrid", "confidence": "low", "results": ["1a27bda13e5a267f", "1a27bd9905f66a75", "1a26abf0f1b3e6bb", "1a26ad850bc0097e", "1a275e48eab21197"], "ms": 24.9}

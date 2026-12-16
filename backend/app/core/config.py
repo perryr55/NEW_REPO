@@ -21,7 +21,13 @@ EMBED_MODEL = os.getenv("EMBED_MODEL", "bge-m3")
 
 GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly"
 GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"
+CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events"
 GMAIL_SCOPES = [GMAIL_READ, GMAIL_SEND]
+# Combined Google permissions
+GOOGLE_SCOPES = [
+    *GMAIL_SCOPES,
+    CALENDAR_EVENTS,
+]
 
 # Ingestion
 SYNC_QUERY = os.getenv("SYNC_QUERY", "newer_than:365d")  # Gmail search syntax for the first sync
@@ -40,3 +46,12 @@ MAX_SENDS_PER_HOUR = 10
 MAX_RECIPIENTS = 5
 MAX_DRAFT_BODY_CHARS = 10000
 AUDIT_LOG = DATA_DIR / "audit.jsonl"
+
+
+# Priority inbox
+CLASSIFIER_TEMPERATURE = 0.02   # softmax temperature over cosine similarities (calibrated in evaluation)
+
+
+# Deadlines and calendar
+CALENDAR_ID = "primary"
+ICS_FILE = DATA_DIR / "deadlines.ics"

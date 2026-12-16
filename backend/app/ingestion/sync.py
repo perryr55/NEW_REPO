@@ -28,7 +28,10 @@ def _fetch_full(gmail, msg_id: str) -> dict:
 def full_sync(gmail, conn, max_messages: int, query: str) -> dict:
     # Save the starting point first, so changes made during a long sync are
     # still picked up by the next incremental run.
-    start_history = gmail.users().getProfile(userId="me").execute()["historyId"]
+    profile = gmail.users().getProfile(userId="me").execute()
+    start_history = profile["historyId"]
+    if profile.get("emailAddress"):
+        repo.set_state(conn, "my_email", profile["emailAddress"].lower())
     added = skipped = 0
     page_token = None
     while added + skipped < max_messages:
@@ -96,8 +99,11 @@ def incremental_sync(gmail, conn, history_id: str) -> dict:
     conn.commit()
     return {"mode": "incremental", "added": added, "skipped": 0, "updated": updated, "deleted": deleted}
 
-
 def sync_mailbox(gmail, conn, max_messages: int = 300, query: str | None = None) -> dict:
+    if repo.get_state(conn, "my_email") is None:          # databases synced before this field existed
+        address = gmail.users().getProfile(userId="me").execute().get("emailAddress")
+        if address:
+            repo.set_state(conn, "my_email", address.lower())
     history_id = repo.get_state(conn, "history_id")
     if history_id:
         try:

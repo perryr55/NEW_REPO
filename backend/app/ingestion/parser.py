@@ -21,6 +21,9 @@ from app.ingestion.chunking import chunk_text
 from app.ingestion.html_text import extract_html
 from app.ingestion.safety import assess, strip_invisible
 
+_AUTOMATED_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "CATEGORY_UPDATES"}
+_NOREPLY = re.compile(r"(no-?reply|do-?not-?reply|notifications?|mailer-daemon|alerts?)@", re.I)
+
 _REPLY_MARKERS = [
     re.compile(r"^On .{5,200}wrote:\s*$"),                   # Gmail / Apple Mail
     re.compile(r"^-{2,}\s*Original Message\s*-{2,}", re.I),  # Outlook
@@ -80,12 +83,32 @@ def email_header(subject: str, sender: str, ts: int) -> str:
     return f"Subject: {subject}\nFrom: {sender}\nDate: {day}"
 
 
+def bulk_signals(headers: dict, labels: list[str], sender_email: str) -> tuple[bool, str | None]:
+    """Is this automated / mass mail rather than written to you by a person?
+    Mailing-list headers, Gmail's own category labels and no-reply senders."""
+    unsubscribe = headers.get("list-unsubscribe")
+    precedence = headers.get("precedence", "").lower()
+    auto = headers.get("auto-submitted", "no").lower()
+    bulk = bool(
+        unsubscribe or headers.get("list-id")
+        or precedence in ("bulk", "list", "junk")
+        or auto not in ("", "no")
+        or _AUTOMATED_LABELS & set(labels)
+        or _NOREPLY.search(sender_email or "")
+    )
+    first_link = None
+    if unsubscribe:
+        m = re.search(r"<([^>]+)>", unsubscribe)
+        first_link = m.group(1) if m else unsubscribe.strip()
+    return bulk, first_link
+
 def parse_message(msg: dict) -> dict:
     """Returns {"message", "chunks", "links", "attachments"}."""
     payload = msg.get("payload", {})
     headers = {h["name"].lower(): h["value"] for h in payload.get("headers", [])}
     name, email = parseaddr(headers.get("from", ""))
-    recipients = getaddresses([headers.get("to", ""), headers.get("cc", "")])
+    to_list = [a.lower() for _, a in getaddresses([headers.get("to", "")]) if a]
+    cc_list = [a.lower() for _, a in getaddresses([headers.get("cc", "")]) if a]
     labels = msg.get("labelIds", [])
     ts = int(msg.get("internalDate", "0")) // 1000
     subject, _ = strip_invisible(headers.get("subject", "").strip())
@@ -112,6 +135,8 @@ def parse_message(msg: dict) -> dict:
                   unsafe_links=html["unsafe_links"],
                   suspicious_links=sum(link["suspicious"] for link in links))
 
+    is_bulk, unsubscribe = bulk_signals(headers, labels, email.lower())
+
     header = email_header(subject, sender, ts)
     chunks = [
         {
@@ -135,7 +160,11 @@ def parse_message(msg: dict) -> dict:
         "internal_ts": ts,
         "sender": sender,
         "sender_email": email.lower(),
-        "recipients": ", ".join(addr for _, addr in recipients if addr),
+        "recipients": ", ".join(to_list + cc_list),
+        "to_addrs": ", ".join(to_list),
+        "cc_addrs": ", ".join(cc_list),
+        "is_bulk": int(is_bulk),
+        "list_unsubscribe": unsubscribe,
         "subject": subject,
         "snippet": msg.get("snippet", ""),
         "body_raw": raw,

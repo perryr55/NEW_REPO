@@ -22,8 +22,7 @@ def _token(tmp_path, scopes):
 
 def test_gmail_status_reads_scopes(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TOKEN_FILE", _token(tmp_path, [config.GMAIL_READ]))
-    assert status.gmail_status() == {"token": True, "can_read": True, "can_send": False}
-
+    assert status.gmail_status() == {"token": True, "can_read": True, "can_send": False, "can_calendar": False}
 
 def test_gmail_status_without_token(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TOKEN_FILE", tmp_path / "missing.json")
@@ -47,8 +46,9 @@ def test_tool_is_listed_and_callable_in_memory():
             result = await c.call_tool("email_system_status", {})
             return names, result.data
     names, data = asyncio.run(run())
-    assert sorted(names) == ["draft_email", "email_system_status", "get_email_thread",
-                            "search_emails", "send_email", "sync_mailbox"]
+    assert sorted(names) == ["add_deadlines_to_calendar", "draft_email", "email_system_status",
+                            "export_deadlines_ics", "get_email_thread", "priority_inbox", "search_emails",
+                            "send_email", "sync_mailbox", "upcoming_deadlines"]
     assert set(data) == {"system", "gmail", "ollama", "index", "rag_implemented"}
 
 

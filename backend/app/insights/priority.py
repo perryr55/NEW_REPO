@@ -55,6 +55,12 @@ def score(conn: sqlite3.Connection, m: sqlite3.Row, my_email: str | None, now: f
         (m["thread_id"], m["internal_ts"])).fetchone()
     if replied_after:
         reasons.append(("you already replied", -30))
+    soon = conn.execute(
+        "SELECT MIN(due_ts) FROM deadlines WHERE message_id=? AND status='active' AND due_ts BETWEEN ? AND ?",
+        (m["id"], int(now), int(now + 3 * 86400))).fetchone()[0]
+    if soon:
+        days_left = max(0, round((soon - now) / 86400))
+        reasons.append((f"deadline in {days_left} day{'s' if days_left != 1 else ''}", 20))
     age_days = (now - m["internal_ts"]) / 86400
     if age_days > 14:
         reasons.append(("older than two weeks", -15))

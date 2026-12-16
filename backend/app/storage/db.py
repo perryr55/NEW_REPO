@@ -6,6 +6,9 @@ chunks       the searchable pieces (the children). An email gives one chunk, or 
 chunks_fts   FTS5 keyword index (BM25) over chunks. Triggers keep it in step.
 links        hyperlinks from each email, with anchor text, domain and a phishing flag.
 attachments  attachment metadata, recorded now and downloaded later in Step 5b.
+email_insights  category of each email (priority inbox), with its confidence.
+deadlines    dates found in emails; a later email in the thread can supersede one.
+calendar_events  which deadline chains are on Google Calendar, so nothing is added twice.
 
 Deleting a message deletes its chunks, links and attachments (ON DELETE CASCADE).
 """
@@ -25,6 +28,10 @@ CREATE TABLE IF NOT EXISTS messages (
     recipients   TEXT,
     subject      TEXT,
     snippet      TEXT,
+    to_addrs     TEXT NOT NULL DEFAULT '',
+    cc_addrs     TEXT NOT NULL DEFAULT '',
+    is_bulk      INTEGER NOT NULL DEFAULT 0,
+    list_unsubscribe TEXT,
     body_raw     TEXT NOT NULL,
     body_clean   TEXT NOT NULL,
     labels       TEXT,
@@ -118,11 +125,128 @@ CREATE TABLE IF NOT EXISTS drafts (
 );
 CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status, created_at);
 
+CREATE TABLE IF NOT EXISTS email_insights (
+    message_id  TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    category    TEXT NOT NULL,
+    confidence  REAL NOT NULL,
+    margin      REAL NOT NULL,
+    scores      TEXT NOT NULL,
+    method      TEXT NOT NULL,
+    model       TEXT,
+    computed_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deadlines (
+    id            TEXT PRIMARY KEY,
+    root_id       TEXT NOT NULL,
+    message_id    TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    thread_id     TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('deadline', 'event')),
+    due_ts        INTEGER NOT NULL,
+    all_day       INTEGER NOT NULL,
+    evidence      TEXT NOT NULL,
+    date_text     TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'superseded')),
+    superseded_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_deadlines_due ON deadlines(status, due_ts);
+CREATE INDEX IF NOT EXISTS idx_deadlines_thread ON deadlines(thread_id);
+
+CREATE TABLE IF NOT EXISTS deadline_scans (
+    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    scanned_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS calendar_events (
+    root_id      TEXT PRIMARY KEY,
+    event_id     TEXT NOT NULL,
+    html_link    TEXT,
+    synced_due   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS opportunities (
+    id                 TEXT PRIMARY KEY,
+    title              TEXT,
+    org                TEXT,
+    location           TEXT,
+    fields             TEXT NOT NULL DEFAULT '{}',
+    job_keys           TEXT NOT NULL DEFAULT '[]',
+    apply_url          TEXT,
+    status             TEXT NOT NULL DEFAULT 'open',
+    application_status TEXT NOT NULL DEFAULT 'none',
+    first_seen         INTEGER NOT NULL,
+    last_seen          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS opportunity_mentions (
+    id             TEXT PRIMARY KEY,
+    opportunity_id TEXT REFERENCES opportunities(id) ON DELETE SET NULL,
+    message_id     TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    source         TEXT NOT NULL,
+    kind           TEXT NOT NULL,
+    title          TEXT,
+    org            TEXT,
+    data           TEXT NOT NULL,
+    effective_ts   INTEGER NOT NULL,
+    match_info     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mentions_opp ON opportunity_mentions(opportunity_id);
+
+CREATE TABLE IF NOT EXISTS opportunity_events (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+    message_id     TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    event          TEXT NOT NULL,
+    effective_ts   INTEGER NOT NULL,
+    evidence       TEXT,
+    UNIQUE (opportunity_id, message_id, event)
+);
+
+CREATE TABLE IF NOT EXISTS opportunity_review (
+    a          TEXT NOT NULL,
+    b          TEXT NOT NULL,
+    probability REAL NOT NULL,
+    explanation TEXT NOT NULL,
+    decision   TEXT,
+    PRIMARY KEY (a, b)
+);
+
+CREATE TABLE IF NOT EXISTS opportunity_scans (
+    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    scanned_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
 """
+
+# Columns added after the first release. CREATE TABLE IF NOT EXISTS does not add
+# columns to a table that already exists, so older databases get them here.
+MIGRATIONS = {
+    "messages": {
+        "to_addrs": "TEXT NOT NULL DEFAULT ''",
+        "cc_addrs": "TEXT NOT NULL DEFAULT ''",
+        "is_bulk": "INTEGER NOT NULL DEFAULT 0",
+        "list_unsubscribe": "TEXT",
+    },
+    "deadlines": {
+        "effective_ts": "INTEGER",              # when the sentence was written (original date if forwarded)
+        "forwarded": "INTEGER NOT NULL DEFAULT 0",
+        "cancelled": "INTEGER NOT NULL DEFAULT 0",
+        "topic_key": "TEXT",                    # subject without Re:/Fwd:, links forwards to their thread
+    },
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, columns in MIGRATIONS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, decl in columns.items():
+            if name not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
 
 def connect(path: Path | None = None) -> sqlite3.Connection:
@@ -134,4 +258,5 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")    # dashboard can read while sync writes
     conn.execute("PRAGMA busy_timeout=5000")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn

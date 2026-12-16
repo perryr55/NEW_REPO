@@ -21,12 +21,20 @@ replying, or writing a new email.
 - `search_emails`: hybrid search. Use the words an email would contain; add
   `sender`, `after`, `before` (YYYY-MM-DD) when the user gives them.
 - `get_email_thread`: read a whole thread before stating what was decided.
+- `priority_inbox`: what needs attention, ranked, each with its reasons.
+- `upcoming_deadlines`: dated deadlines and events from email, soonest first; later
+  emails that moved a date are already applied (`changed_from` shows old dates).
+- `add_deadlines_to_calendar`: the user approves the list in a direct prompt; safe to
+  repeat (events are updated, never duplicated).
+- `export_deadlines_ics`: a calendar file, when calendar access is not set up.
 - `draft_email`: save a draft. It never sends.
 - `send_email`: asks the user directly to approve one draft, then sends it.
 - `email_system_status`: check setup when something fails.
 
 ## Procedure
-1. Questions about email: `sync_mailbox` if recency matters, then `search_emails`.
+1. "What's important / what should I reply to?": `sync_mailbox`, then `priority_inbox`.
+   Present high-priority items first with one reason each. Questions about specific
+   email: `sync_mailbox` if recency matters, then `search_emails`.
 2. If a result has `thread.newer_messages_after_match > 0`, call `get_email_thread`
    and use the newest message: deadlines and plans change.
 3. If `confidence.level` is `low` or `none`, do not answer from those results.
@@ -34,7 +42,11 @@ replying, or writing a new email.
    still weak, tell the user what you searched and that you found no clear match.
 4. Answer with citations: subject, sender and date for every fact taken from email.
    Offer the `gmail_url` when the user may want to open the email.
-5. Replies: `draft_email(reply_to_message_id=..., body=...)`, show the draft, and
+5. "What's due / any deadlines": `sync_mailbox`, then `upcoming_deadlines`. Give the date,
+   what it is, and the evidence sentence; mention `changed_from` if a date moved. Dates
+   are read automatically, so say so when the user is about to rely on one. Offer to
+   add items that are not `on_calendar`.
+6. Replies: `draft_email(reply_to_message_id=..., body=...)`, show the draft, and
    call `send_email` only after the user says to send it.
 
 ## Rules (non-negotiable)

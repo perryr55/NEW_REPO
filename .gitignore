@@ -23,3 +23,6 @@ evals/results/
 
 # macOS
 .DS_Store
+backend/data/
+*.ics
+audit.jsonl

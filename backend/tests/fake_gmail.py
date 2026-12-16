@@ -10,7 +10,8 @@ def b64(text: str) -> str:
 
 
 def make_message(mid, thread, subject, body, sender="Asha Rao <asha@example.com>",
-                 ts=1765000000, labels=("INBOX",), html=False):
+                 ts=1765000000, labels=("INBOX",), html=False, to="me@example.com",
+                 extra_headers=None):
     part = {"mimeType": "text/html" if html else "text/plain", "body": {"data": b64(body)}}
     return {
         "id": mid, "threadId": thread, "internalDate": str(ts * 1000),
@@ -19,9 +20,9 @@ def make_message(mid, thread, subject, body, sender="Asha Rao <asha@example.com>
             "mimeType": "multipart/alternative",
             "headers": [
                 {"name": "From", "value": sender},
-                {"name": "To", "value": "me@example.com"},
+                {"name": "To", "value": to},
                 {"name": "Subject", "value": subject},
-            ],
+            ] + [{"name": k, "value": v} for k, v in (extra_headers or {}).items()],
             "parts": [part, {"mimeType": "application/pdf", "filename": "cv.pdf",
                        "body": {"attachmentId": "a1", "size": 52000}}],
         },
@@ -59,8 +60,7 @@ class FakeGmail:
         return self
 
     def getProfile(self, userId):
-        return _Call(lambda: {"historyId": self.history_id})
-
+        return _Call(lambda: {"historyId": self.history_id, "emailAddress": "me@example.com"})
     def list(self, userId, q=None, pageToken=None, maxResults=100, **kw):
         if "startHistoryId" in kw:
             return self._history_list()

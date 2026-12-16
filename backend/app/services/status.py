@@ -7,17 +7,18 @@ from app.core import config
 
 def gmail_status() -> dict:
     if not config.TOKEN_FILE.exists():
-        return {"token": False, "can_read": False, "can_send": False}
+        return {"token": False, "can_read": False, "can_send": False, "can_calendar": False}
     try:
         scopes = set(json.loads(config.TOKEN_FILE.read_text()).get("scopes", []))
     except (OSError, ValueError):
-        return {"token": True, "can_read": False, "can_send": False, "error": "token file unreadable"}
+        return {"token": True, "can_read": False, "can_send": False, "can_calendar": False,
+                "error": "token file unreadable"}
     return {
         "token": True,
         "can_read": config.GMAIL_READ in scopes,
         "can_send": config.GMAIL_SEND in scopes,
+        "can_calendar": config.CALENDAR_EVENTS in scopes,
     }
-
 
 def ollama_status(timeout: float = 1.5) -> dict:
     try:

@@ -13,9 +13,9 @@ from googleapiclient.errors import HttpError
 
 
 # Gmail permissions: read-only for initial testing
-from app.core.config import GMAIL_SCOPES
+from app.core.config import GOOGLE_SCOPES
 
-SCOPES = GMAIL_SCOPES
+SCOPES = GOOGLE_SCOPES
 
 # Locate credential files
 SECRETS = Path(__file__).resolve().parent.parent / "secrets"

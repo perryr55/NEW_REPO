@@ -4,3 +4,4 @@ google-auth-httplib2
 fastmcp>=4.2,<5
 pytest
 numpy
+dateparser

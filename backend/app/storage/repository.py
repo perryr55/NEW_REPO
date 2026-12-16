@@ -4,7 +4,8 @@ import sqlite3
 import time
 
 MESSAGE_COLUMNS = ("id", "thread_id", "rfc822_id", "internal_ts", "sender", "sender_email",
-                   "recipients", "subject", "snippet", "body_raw", "body_clean", "labels",
+                   "recipients", "to_addrs", "cc_addrs", "is_bulk", "list_unsubscribe",
+                   "subject", "snippet", "body_raw", "body_clean", "labels",
                    "is_sent", "is_unread", "risk_level", "risk_detail")
 CHUNK_COLUMNS = ("id", "message_id", "thread_id", "internal_ts", "kind",
                  "source_name", "position", "header", "content")
