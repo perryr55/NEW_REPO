@@ -47,7 +47,8 @@ def test_tool_is_listed_and_callable_in_memory():
             result = await c.call_tool("email_system_status", {})
             return names, result.data
     names, data = asyncio.run(run())
-    assert sorted(names) == ["email_system_status", "get_email_thread", "search_emails", "sync_mailbox"]
+    assert sorted(names) == ["draft_email", "email_system_status", "get_email_thread",
+                            "search_emails", "send_email", "sync_mailbox"]
     assert set(data) == {"system", "gmail", "ollama", "index", "rag_implemented"}
 
 

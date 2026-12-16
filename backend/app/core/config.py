@@ -33,3 +33,10 @@ RAW_BODY_CHARS = 100000  # original text kept for display and evidence checks
 DISPLAY_TZ = os.getenv("DISPLAY_TZ", "Asia/Kolkata")
 EMBED_BATCH = 32
 EMBED_TIMEOUT = 120      # seconds per batch; the first call also loads the model
+
+
+# Sending (always behind human approval)
+MAX_SENDS_PER_HOUR = 10
+MAX_RECIPIENTS = 5
+MAX_DRAFT_BODY_CHARS = 10000
+AUDIT_LOG = DATA_DIR / "audit.jsonl"

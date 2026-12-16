@@ -98,6 +98,26 @@ CREATE TABLE IF NOT EXISTS attachments (
     PRIMARY KEY (message_id, attachment_id)
 );
 
+CREATE TABLE IF NOT EXISTS drafts (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at          INTEGER NOT NULL,
+    to_addrs            TEXT NOT NULL,
+    cc_addrs            TEXT NOT NULL DEFAULT '',
+    subject             TEXT NOT NULL,
+    body                TEXT NOT NULL,
+    reply_to_message_id TEXT,
+    thread_id           TEXT,
+    in_reply_to         TEXT,
+    new_recipients      TEXT NOT NULL DEFAULT '',
+    status              TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending', 'sent', 'rejected', 'failed')),
+    decided_at          INTEGER,
+    decided_via         TEXT,
+    gmail_id            TEXT,
+    error               TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status, created_at);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
