@@ -73,3 +73,11 @@ MATCH_BANDS = [(70, "strong"), (50, "good"), (0, "stretch")]
 
 # Cover letters: saved files go here (inside data/, which git ignores, unless you set LETTERS_DIR).
 LETTERS_DIR = Path(os.getenv("LETTERS_DIR", DATA_DIR / "letters")).expanduser()
+
+# LinkedIn (posting on the user's behalf, always behind approval)
+LINKEDIN_APP_FILE = SECRETS_DIR / "linkedin_app.json"      # {"client_id": ..., "client_secret": ...}
+LINKEDIN_TOKEN_FILE = SECRETS_DIR / "linkedin_token.json"
+LINKEDIN_REDIRECT = os.getenv("LINKEDIN_REDIRECT", "http://localhost:8765/linkedin/callback")
+LINKEDIN_SCOPES = ["openid", "profile", "w_member_social"]
+MAX_POST_CHARS = 3000
+MAX_POSTS_PER_DAY = 3

@@ -444,6 +444,23 @@ CREATE TABLE IF NOT EXISTS briefing_runs (
     delivered INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS social_posts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform     TEXT NOT NULL DEFAULT 'linkedin',
+    text         TEXT NOT NULL,
+    checks       TEXT NOT NULL DEFAULT '{}',
+    status       TEXT NOT NULL DEFAULT 'draft'
+                 CHECK (status IN ('draft', 'scheduled', 'published', 'rejected', 'failed', 'cancelled')),
+    created_at   INTEGER NOT NULL,
+    scheduled_at INTEGER,
+    approved_at  INTEGER,
+    approved_via TEXT,
+    published_at INTEGER,
+    remote_id    TEXT,
+    error        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_social_posts_due ON social_posts(status, scheduled_at);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

@@ -947,5 +947,130 @@ def daily_briefing(mark_sent: bool = False, reading_limit: int = 8) -> dict:
     finally:
         conn.close()
 
+# ---------------- LinkedIn (connection and approved posts) ----------------
+
+@mcp.tool
+def linkedin_status() -> dict:
+    """Whether LinkedIn is connected, as whom, whether posting is allowed and how
+    many days the sign-in has left (LinkedIn sign-ins last 60 days). The official
+    API lets this agent post as the user; it cannot read their feed, messages,
+    connections or jobs."""
+    from app.social import linkedin as LI
+    return LI.status()
+
+
+@mcp.tool
+def draft_linkedin_post(text: str, sources: list[str] | None = None) -> dict:
+    """Save a LinkedIn post for the user to review. This NEVER posts.
+    Write it in the user's voice (call writing_style and get_profile first), plain
+    text, hashtags as #Word at the end, at most 3000 characters. Pass in `sources`
+    any text the post's facts come from (a project README, an article) so numbers
+    can be checked; numbers not found in the profile, GitHub evidence or sources
+    are flagged. Show the user the post and its warnings; call
+    publish_linkedin_post only when they ask to post it."""
+    from app.social import posts as P
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        p = P.create(conn, text, sources)
+    except P.PostError as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        conn.close()
+    audit.log("draft_linkedin_post", post_id=p["id"], warnings=[w["code"] for w in p["checks"]["warnings"]])
+    return {"ok": True, "post_id": p["id"], "status": "draft (not posted)", "text": p["text"],
+            "warnings": p["checks"]["warnings"], "chars": p["checks"]["chars"],
+            "next": "Show the post and any warnings. To edit, draft again. If the user wants it posted, "
+                    "call publish_linkedin_post(post_id, at) - they approve it directly."}
+
+
+@mcp.tool
+async def publish_linkedin_post(post_id: int, ctx: Context, at: str = "") -> dict:
+    """Ask the user to approve one stored LinkedIn post, then publish it now, or
+    schedule it if `at` is given ("YYYY-MM-DD HH:MM" in the user's time zone;
+    work it out from what they said). The approval prompt goes to the user
+    directly, so neither you nor any text you read can approve it. Exactly the
+    stored text is posted. Scheduled posts are published by the publish_due_posts
+    cron job. If the user cannot be asked here, the post stays a draft and they
+    can approve it with: python -m app.social.cli approve <post_id>."""
+    from app.social import linkedin as LI
+    from app.social import posts as P
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        p = P.get(conn, post_id)
+        if p is None or p["status"] not in ("draft", "scheduled"):
+            return {"ok": False, "error": f"No post #{post_id} waiting for approval."}
+        if not LI.status().get("can_post"):
+            return {"ok": False, "error": "LinkedIn is not connected for posting.", **LI.status()}
+        try:
+            when = P.parse_when(at)
+        except P.PostError as e:
+            return {"ok": False, "error": str(e)}
+        try:
+            answer = await ctx.elicit(P.approval_text(p, when), response_type=bool,
+                                      response_title="Publish on LinkedIn?")
+        except Exception as e:  # noqa: BLE001 - client cannot ask the user
+            audit.log("publish_linkedin_post", post_id=post_id, outcome="no_prompt", error=str(e))
+            return {"ok": False, "status": "draft",
+                    "error": f"Could not ask the user here. They can approve it in a terminal: "
+                             f"python -m app.social.cli approve {post_id}"}
+        if isinstance(answer, CancelledElicitation):
+            return {"ok": False, "status": p["status"], "message": "No answer; nothing was posted."}
+        if isinstance(answer, DeclinedElicitation) or not answer.data:
+            P.decide(conn, post_id, "rejected")
+            audit.log("publish_linkedin_post", post_id=post_id, outcome="rejected")
+            return {"ok": True, "status": "rejected", "message": "The user chose not to post it."}
+        P.approve(conn, post_id, when, via="chat")
+        if when:
+            audit.log("publish_linkedin_post", post_id=post_id, outcome="scheduled", at=when)
+            return {"ok": True, "status": "scheduled", "at": P.get(conn, post_id)["scheduled_at_local"],
+                    "note": "Posted by the publish_due_posts cron job; the laptop and gateway must be on."}
+        try:
+            out = P.publish(conn, post_id)
+        except P.PostError as e:
+            return {"ok": False, "status": "scheduled", "error": str(e)}
+        audit.log("publish_linkedin_post", post_id=post_id, outcome=out["status"])
+        return {"ok": out["status"] == "published", "status": out["status"], "url": out.get("url"),
+                "error": out.get("error")}
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def linkedin_posts(status: str = "", limit: int = 10) -> dict:
+    """The user's LinkedIn posts made here: drafts, scheduled (approved, with
+    time), published (with link), rejected, failed (with the reason), cancelled."""
+    from app.social import posts as P
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        items = P.listing(conn, status, max(1, min(limit, 50)))
+        return {"ok": True, "posts": [{k: p.get(k) for k in ("id", "status", "text", "scheduled_at_local",
+                                                             "published_at_local", "url", "error")} for p in items]}
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def cancel_linkedin_post(post_id: int) -> dict:
+    """Cancel a draft or scheduled LinkedIn post (only when the user asks).
+    Published posts are deleted in the LinkedIn app, not here."""
+    from app.social import posts as P
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        p = P.cancel(conn, post_id)
+        audit.log("cancel_linkedin_post", post_id=post_id)
+        return {"ok": True, "status": p["status"]}
+    except P.PostError as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        conn.close()
+
 if __name__ == "__main__":
     mcp.run(transport="stdio", show_banner=False)
