@@ -2,6 +2,7 @@
 import re
 import sqlite3
 import time
+import json
 
 MESSAGE_COLUMNS = ("id", "thread_id", "rfc822_id", "internal_ts", "sender", "sender_email",
                    "recipients", "to_addrs", "cc_addrs", "is_bulk", "list_unsubscribe",
@@ -36,6 +37,9 @@ def save_parsed(conn: sqlite3.Connection, parsed: dict) -> bool:
         [(msg["id"], i, link["anchor"], link["url"], link["domain"], link["suspicious"])
          for i, link in enumerate(parsed["links"])],
     )
+    if parsed.get("blocks"):
+        conn.execute("INSERT OR REPLACE INTO message_blocks (message_id, blocks) VALUES (?, ?)",
+                     (msg["id"], json.dumps(parsed["blocks"])))
     conn.executemany(
         "INSERT OR IGNORE INTO attachments (message_id, attachment_id, filename, mime_type, size) "
         "VALUES (?, ?, ?, ?, ?)",

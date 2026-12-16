@@ -12,7 +12,7 @@ from fastmcp import Client
 import mcp_server
 
 SKILLS = Path(__file__).resolve().parents[2] / "hermes_skills"
-HERMES_TOOLS = {"delegate_task", "skill_view", "skill_manage", "memory"}
+HERMES_TOOLS = {"delegate_task", "skill_view", "skill_manage", "memory", "cronjob"}
 
 
 def _skills():

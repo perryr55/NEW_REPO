@@ -14,6 +14,7 @@ _BLOCK = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6",
           "table", "section", "article", "header", "footer", "ul", "ol", "blockquote"}
 _VOID = {"br", "img", "hr", "meta", "link", "input", "area", "base", "col", "embed",
          "source", "track", "wbr"}
+_KIND = {"h1": "h1", "h2": "h2", "h3": "h3", "h4": "h4", "li": "li"}
 _DROP = {"script", "style", "head", "title", "noscript", "template"}
 _HIDDEN_STYLE = re.compile(
     r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d]*[1-9])"
@@ -29,6 +30,15 @@ class _Extractor(HTMLParser):
         self.unsafe_links = 0
         self._stack: list[tuple[str, bool]] = []   # (tag, hides its content)
         self._anchor: dict | None = None
+        self.blocks: list[dict] = []                # visible layout: headings, paragraphs, list items
+        self._block: tuple[str, list[str]] | None = None
+
+    def _flush(self, start: str | None = None):
+        if self._block is not None:
+            text = " ".join("".join(self._block[1]).split())
+            if text and len(self.blocks) < 3000:
+                self.blocks.append({"k": self._block[0], "text": text[:3000]})
+        self._block = (_KIND.get(start, "p"), []) if start else None
 
     def _hidden_now(self) -> bool:
         return any(h for _, h in self._stack)
@@ -38,6 +48,7 @@ class _Extractor(HTMLParser):
         hides = tag in _DROP or "hidden" in a or bool(_HIDDEN_STYLE.search(a.get("style") or ""))
         if tag in _BLOCK and not self._hidden_now():
             self.visible.append("\n")
+            self._flush(tag)
         if tag == "a" and a.get("href"):
             self._anchor = {"href": a["href"], "text": [], "hidden": self._hidden_now() or hides}
         if tag not in _VOID:
@@ -46,6 +57,7 @@ class _Extractor(HTMLParser):
     def handle_startendtag(self, tag, attrs):
         if tag in _BLOCK and not self._hidden_now():
             self.visible.append("\n")
+            self._flush("p")
 
     def handle_endtag(self, tag):
         if tag == "a" and self._anchor is not None:
@@ -62,6 +74,7 @@ class _Extractor(HTMLParser):
                 break
         if tag in _BLOCK and not self._hidden_now():
             self.visible.append("\n")
+            self._flush()
 
     def handle_data(self, data):
         if any(t in _DROP for t, _ in self._stack):
@@ -70,6 +83,9 @@ class _Extractor(HTMLParser):
             self.hidden.append(data)
             return
         self.visible.append(data)
+        if self._block is None:
+            self._block = ("p", [])
+        self._block[1].append(data)
         if self._anchor is not None:
             self._anchor["text"].append(data)
 
@@ -78,7 +94,9 @@ def extract_html(html: str) -> dict:
     p = _Extractor()
     p.feed(html)
     p.close()
+    p._flush()
     return {
+        "blocks": p.blocks,
         "visible": "".join(p.visible),
         "hidden": " ".join(" ".join(p.hidden).split()),
         "links": p.links,

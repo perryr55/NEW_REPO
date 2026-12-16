@@ -364,6 +364,86 @@ CREATE TABLE IF NOT EXISTS letter_edits (
     PRIMARY KEY (old, new)
 );
 
+CREATE TABLE IF NOT EXISTS message_blocks (
+    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    blocks     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_sources (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_email TEXT NOT NULL UNIQUE,
+    name         TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'candidate',   -- candidate | include | exclude
+    weight       REAL NOT NULL DEFAULT 1.0,
+    messages     INTEGER NOT NULL DEFAULT 0,
+    first_seen   INTEGER NOT NULL,
+    last_seen    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_scans (
+    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    items      INTEGER NOT NULL,
+    shape      TEXT,
+    at         INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_items (
+    id            TEXT PRIMARY KEY,
+    message_id    TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    source_id     INTEGER NOT NULL,
+    position      INTEGER NOT NULL,
+    title         TEXT NOT NULL,
+    url           TEXT,
+    url_canonical TEXT,
+    author        TEXT,
+    read_minutes  INTEGER,
+    text          TEXT NOT NULL,
+    text_kind     TEXT NOT NULL,          -- full | teaser | fetched | partial
+    lead          TEXT,                   -- JSON list of key sentences
+    published_ts  INTEGER NOT NULL,
+    dup_of        TEXT,
+    risk          TEXT NOT NULL DEFAULT 'none',
+    fetched_url   TEXT,
+    fetched_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_reading_items_ts ON reading_items(published_ts);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS reading_fts USING fts5(item_id UNINDEXED, title, text);
+
+CREATE TABLE IF NOT EXISTS reading_vectors (
+    item_id TEXT PRIMARY KEY REFERENCES reading_items(id) ON DELETE CASCADE,
+    model   TEXT NOT NULL,
+    vector  BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_events (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id   TEXT,
+    source_id INTEGER,
+    event     TEXT NOT NULL,
+    at        INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_exports (
+    item_id    TEXT PRIMARY KEY,
+    notion_url TEXT NOT NULL,
+    notes_hash TEXT,
+    at         INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS briefing_runs (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at        INTEGER NOT NULL,
+    since_ts  INTEGER NOT NULL,
+    sections  TEXT NOT NULL,
+    delivered INTEGER NOT NULL DEFAULT 1
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

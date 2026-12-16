@@ -175,4 +175,5 @@ def parse_message(msg: dict) -> dict:
         "risk_level": risk["level"],
         "risk_detail": json.dumps(risk),
     }
-    return {"message": message, "chunks": chunks, "links": links, "attachments": attachments}
+    blocks = html.get("blocks", []) if (html_parts and is_bulk) else []
+    return {"message": message, "chunks": chunks, "links": links, "attachments": attachments, "blocks": blocks}
