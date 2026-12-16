@@ -22,3 +22,8 @@ EMBED_MODEL = os.getenv("EMBED_MODEL", "bge-m3")
 GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly"
 GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"
 GMAIL_SCOPES = [GMAIL_READ, GMAIL_SEND]
+
+# Ingestion
+SYNC_QUERY = os.getenv("SYNC_QUERY", "newer_than:365d")  # Gmail search syntax for the first sync
+MAX_BODY_CHARS = 12000   # searchable text cap for very long newsletters; long emails become several chunks
+RAW_BODY_CHARS = 100000  # original text kept for display and evidence checks

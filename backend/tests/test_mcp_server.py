@@ -47,7 +47,7 @@ def test_tool_is_listed_and_callable_in_memory():
             result = await c.call_tool("email_system_status", {})
             return names, result.data
     names, data = asyncio.run(run())
-    assert names == ["email_system_status"]
+    assert sorted(names) == ["email_system_status", "sync_mailbox"]
     assert set(data) == {"system", "gmail", "ollama", "index", "rag_implemented"}
 
 
@@ -59,3 +59,13 @@ def test_tool_works_over_stdio_subprocess():
         async with Client(transport) as c:
             return (await c.call_tool("email_system_status", {})).data
     assert asyncio.run(run())["system"] == "Personal Email Intelligence"
+
+
+def test_sync_tool_without_token_explains_what_to_do(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "TOKEN_FILE", tmp_path / "missing.json")
+
+    async def run():
+        async with Client(mcp_server.mcp) as c:
+            return (await c.call_tool("sync_mailbox", {"max_messages": 5})).data
+    data = asyncio.run(run())
+    assert data["ok"] is False and "gmail_quickstart" in data["error"]

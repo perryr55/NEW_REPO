@@ -30,7 +30,20 @@ def ollama_status(timeout: float = 1.5) -> dict:
 
 
 def index_status() -> dict:
-    return {"exists": config.DB_FILE.exists()}
+    if not config.DB_FILE.exists():
+        return {"exists": False, "synced": False}
+    from app.storage import repository as repo
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        return {
+            "exists": True,
+            "synced": repo.get_state(conn, "history_id") is not None,
+            **repo.counts(conn),
+        }
+    finally:
+        conn.close()
 
 
 def system_status() -> dict:
