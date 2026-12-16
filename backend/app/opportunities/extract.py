@@ -112,19 +112,22 @@ _DESIRABLE = re.compile(r"\b(preferred|a plus|plus point|bonus|good to have|nice
 def requirements(text: str, conn=None, ignore: tuple = ()) -> list[dict]:
     """Skills a posting asks for, linked with the same vocabulary as CVs, each with
     how strongly it is asked for (required / desirable / mentioned) and its sentence.
-    `ignore` blanks out names such as the organisation ("Beta AI" is not the skill AI)."""
-    for name in ignore:
-        if name and len(name) >= 3:
-            text = re.sub(re.escape(name), lambda m: " " * len(m.group(0)), text, flags=re.I)
+    `ignore` blanks out names such as the organisation ("Beta AI" is not the skill AI)
+    for scanning only; the sentence is kept as written."""
+    names = [n for n in ignore if n and len(n) >= 3]
     out = {}
+    rank = {"required": 3, "desirable": 2, "mentioned": 1}
     for sent in sentences(text):
+        masked = sent
+        for name in names:
+            masked = re.sub(re.escape(name), lambda m: " " * len(m.group(0)), masked, flags=re.I)
         strength = "desirable" if _DESIRABLE.search(sent) else "required" if _REQUIRED.search(sent) else "mentioned"
-        for m in scan_all(sent, conn):
-            rank = {"required": 3, "desirable": 2, "mentioned": 1}
+        for m in scan_all(masked, conn):
             prev = out.get(m["skill_id"])
             if prev is None or rank[strength] > rank[prev["strength"]]:
                 out[m["skill_id"]] = {"skill_id": m["skill_id"], "label": label(conn, m["skill_id"]),
-                                      "as_written": m["raw"], "strength": strength, "evidence": sent[:300]}
+                                      "as_written": sent[m["start"]:m["end"]], "strength": strength,
+                                      "evidence": sent[:300]}
     return list(out.values())
 
 

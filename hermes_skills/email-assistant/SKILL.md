@@ -27,6 +27,8 @@ replying, or writing a new email.
 - `add_deadlines_to_calendar`: the user approves the list in a direct prompt; safe to
   repeat (events are updated, never duplicated).
 - `export_deadlines_ics`: a calendar file, when calendar access is not set up.
+- `writing_style`: how the user writes (from their sent mail): use it before drafting
+  anything important, so the draft sounds like them.
 - `draft_email`: save a draft. It never sends.
 - `send_email`: asks the user directly to approve one draft, then sends it.
 - `email_system_status`: check setup when something fails.

@@ -341,6 +341,29 @@ CREATE TABLE IF NOT EXISTS match_events (
     at             INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS letters (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    opportunity_id TEXT NOT NULL,
+    version        INTEGER NOT NULL,
+    source         TEXT NOT NULL,
+    format         TEXT NOT NULL,
+    text_tagged    TEXT NOT NULL,
+    text_clean     TEXT NOT NULL,
+    check_ok       INTEGER NOT NULL,
+    report         TEXT,
+    pack_hash      TEXT,
+    created_at     INTEGER NOT NULL,
+    UNIQUE (opportunity_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS letter_edits (
+    old      TEXT NOT NULL,
+    new      TEXT NOT NULL,
+    count    INTEGER NOT NULL,
+    last_at  INTEGER NOT NULL,
+    PRIMARY KEY (old, new)
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

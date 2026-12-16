@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "required": ["verdict", "unsupported", "generic_sentences", "missing", "strongest_point", "top_fix"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["ready", "revise"]},
+    "unsupported": {
+      "type": "array",
+      "description": "Sentences that claim more than the evidence shows",
+      "items": {"type": "object", "required": ["sentence", "why"],
+                "properties": {"sentence": {"type": "string"}, "why": {"type": "string"}}}
+    },
+    "generic_sentences": {
+      "type": "array",
+      "description": "Sentences that would fit any applicant or any company",
+      "items": {"type": "string"}
+    },
+    "missing": {
+      "type": "array",
+      "description": "Posting requirements the evidence supports but the letter does not mention",
+      "items": {"type": "string"}
+    },
+    "strongest_point": {"type": "string"},
+    "top_fix": {"type": "string", "description": "The one change that would most improve the letter"}
+  }
+}

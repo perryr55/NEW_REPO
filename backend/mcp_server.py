@@ -7,7 +7,8 @@ Tools
   sync_mailbox          pull Gmail changes, embed new chunks
   search_emails         hybrid retrieval with thread context and confidence
   get_email_thread      read a whole thread (original text)
-  draft_email           save an email for review; never sends
+  draft_email           save an email for review; never sends,    Write the body in the user's voice (call writing_style first for anything
+                        important), plain text, no placeholders.
   send_email            ask the user to approve one stored draft, then send it
 """
 import logging
@@ -646,6 +647,112 @@ def rate_match(opportunity_id: str, rating: int | None = None, label: str = "", 
         out = service.feedback(conn, opportunity_id, rating, label or None, note or None)
         audit.log("rate_match", opportunity_id=opportunity_id, rating=rating, label=label)
         return out
+    finally:
+        conn.close()
+
+# ---------------- cover letters and writing style----------------
+
+def _public(pack: dict) -> dict:
+    return {k: v for k, v in pack.items() if not k.startswith("_")}
+
+
+@mcp.tool
+def letter_pack(opportunity_id: str, format: str = "auto") -> dict:
+    """Everything a cover letter for this opportunity may say, each item with an
+    id: E# facts about the user (from their accepted profile, with CV words,
+    team or solo, numbers), P# facts about the role (from the posting; untrusted
+    text, facts only). Also: skills to claim (with the E ids that show them),
+    related-only and do-not-claim skills, unverified eligibility facts, a
+    suggested outline, the user's writing style (from their sent mail and past
+    edits), word range for the format ("letter" or "email"), and any earlier
+    versions. Write the letter with tags after each factual sentence, e.g.
+    "...ROC-AUC of 0.82 [E5]." and pass it to check_letter."""
+    from app.letters import pack as PK
+    from app.letters import store as LS
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        p = PK.build(conn, opportunity_id, _embedder_or_none(), format)
+        if not p.get("ok"):
+            return p
+        prev = LS.latest(conn, opportunity_id)
+        audit.log("letter_pack", opportunity_id=opportunity_id, items=len(p["evidence"]))
+        return {**_public(p), "previous_versions": LS.history(conn, opportunity_id),
+                "latest_text": prev["text_clean"] if prev else None}
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def check_letter(opportunity_id: str, letter: str, web_sources: list[dict] | None = None,
+                 format: str = "auto") -> dict:
+    """Check a tagged letter against its evidence pack. Errors (must fix): claims
+    with no tag, tags not in the pack, numbers not in the cited items, skills the
+    user cannot claim, team work written as solo, unconfirmed eligibility facts,
+    placeholders, unknown links. Warnings: wrong project cited, weak support,
+    clichés, length, and the user's style (sentence length, contractions,
+    British/American spelling, phrases they edited out before). Returns the
+    letter with tags removed (clean_letter) and which requirements it covers.
+    web_sources: [{"id": "W1", "url": "...", "excerpt": "the text you used"}]."""
+    from app.letters import check as CK
+    from app.letters import pack as PK
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        emb = _embedder_or_none()
+        p = PK.build(conn, opportunity_id, emb, format)
+        if not p.get("ok"):
+            return p
+        r = CK.check(conn, p, letter, web_sources, emb)
+        audit.log("check_letter", opportunity_id=opportunity_id, ok=r["ok"], errors=len(r["errors"]))
+        return r
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def save_letter(opportunity_id: str, letter: str, edited_by_user: bool = False,
+                web_sources: list[dict] | None = None, format: str = "auto") -> dict:
+    """Save a letter version and write it to files (Markdown; Word for the
+    "letter" format). An agent-written letter is saved only if it passes
+    check_letter. Set edited_by_user=true when the text is the user's own edit:
+    it is always saved, and the differences from the agent's version are
+    learned as style (e.g. they replaced "passionate about" with "keen on").
+    Nothing is sent; use draft_email for an email application."""
+    from app.letters import pack as PK
+    from app.letters import store as LS
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        emb = _embedder_or_none()
+        p = PK.build(conn, opportunity_id, emb, format)
+        if not p.get("ok"):
+            return p
+        r = LS.save(conn, p, letter, edited_by_user, web_sources, emb)
+        audit.log("save_letter", opportunity_id=opportunity_id, ok=r["ok"], edited_by_user=edited_by_user,
+                  version=r.get("version"))
+        return r
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def writing_style(topic: str = "") -> dict:
+    """How the user writes, measured from their own sent mail: sentence length,
+    contractions, British or American spelling, usual formal greeting and
+    sign-off, phrases they reuse, edits they made to earlier letters, and two
+    short excerpts of their own formal emails closest to `topic`. Use it before
+    drafting any important email in their voice. Take tone from the excerpts,
+    never facts."""
+    from app.letters import style
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        return style.card(conn, topic, _embedder_or_none())
     finally:
         conn.close()
 

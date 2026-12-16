@@ -70,3 +70,6 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")      # optional: raises the limit f
 # Matching Starting weights, not learned: re-tune onratings in evaluation.
 MATCH_WEIGHTS = {"skills": 0.45, "evidence": 0.25, "interest": 0.15, "preferences": 0.15}
 MATCH_BANDS = [(70, "strong"), (50, "good"), (0, "stretch")]
+
+# Cover letters: saved files go here (inside data/, which git ignores, unless you set LETTERS_DIR).
+LETTERS_DIR = Path(os.getenv("LETTERS_DIR", DATA_DIR / "letters")).expanduser()
