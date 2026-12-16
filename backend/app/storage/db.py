@@ -71,6 +71,13 @@ CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
     INSERT INTO chunks_fts(rowid, header, content) VALUES (new.rowid, new.header, new.content);
 END;
 
+CREATE TABLE IF NOT EXISTS chunk_vectors (
+    chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+    model    TEXT NOT NULL,
+    dim      INTEGER NOT NULL,
+    vector   BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS links (
     message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     position   INTEGER NOT NULL,

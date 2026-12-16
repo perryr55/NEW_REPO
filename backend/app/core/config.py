@@ -27,3 +27,9 @@ GMAIL_SCOPES = [GMAIL_READ, GMAIL_SEND]
 SYNC_QUERY = os.getenv("SYNC_QUERY", "newer_than:365d")  # Gmail search syntax for the first sync
 MAX_BODY_CHARS = 12000   # searchable text cap for very long newsletters; long emails become several chunks
 RAW_BODY_CHARS = 100000  # original text kept for display and evidence checks
+
+
+# Retrieval
+DISPLAY_TZ = os.getenv("DISPLAY_TZ", "Asia/Kolkata")
+EMBED_BATCH = 32
+EMBED_TIMEOUT = 120      # seconds per batch; the first call also loads the model

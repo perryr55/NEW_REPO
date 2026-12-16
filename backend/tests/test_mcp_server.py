@@ -47,7 +47,7 @@ def test_tool_is_listed_and_callable_in_memory():
             result = await c.call_tool("email_system_status", {})
             return names, result.data
     names, data = asyncio.run(run())
-    assert sorted(names) == ["email_system_status", "sync_mailbox"]
+    assert sorted(names) == ["email_system_status", "get_email_thread", "search_emails", "sync_mailbox"]
     assert set(data) == {"system", "gmail", "ollama", "index", "rag_implemented"}
 
 
@@ -69,3 +69,24 @@ def test_sync_tool_without_token_explains_what_to_do(tmp_path, monkeypatch):
             return (await c.call_tool("sync_mailbox", {"max_messages": 5})).data
     data = asyncio.run(run())
     assert data["ok"] is False and "gmail_quickstart" in data["error"]
+
+
+
+def test_search_tool_end_to_end_keyword_only(tmp_path, monkeypatch):
+    from tests.corpus import build
+    conn, _ = build(tmp_path, embed=False)
+    conn.close()
+    monkeypatch.setattr(config, "DB_FILE", tmp_path / "corpus.db")
+    monkeypatch.setattr(config, "OLLAMA_URL", "http://127.0.0.1:9")    # nothing listening
+
+    async def run():
+        async with Client(mcp_server.mcp) as c:
+            found = (await c.call_tool("search_emails", {"query": "train tickets"})).data
+            thread = (await c.call_tool("get_email_thread", {"thread_id": "t_trip"})).data
+            bad = (await c.call_tool("search_emails", {"query": "x", "after": "16/12/2026"})).data
+            return found, thread, bad
+    found, thread, bad = asyncio.run(run())
+    assert found["results"][0]["thread_id"] == "t_trip"
+    assert found["retrieval"]["mode"] == "keyword_only"
+    assert thread["messages"][0]["message_id"] == "tr"
+    assert "YYYY-MM-DD" in bad["hint"]
