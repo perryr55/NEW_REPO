@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/components/searchpalette.tsx","./src/components/ui.tsx","./src/pages/hermes.tsx","./src/pages/inbox.tsx","./src/pages/opportunities.tsx","./src/pages/outbox.tsx","./src/pages/people.tsx","./src/pages/setup.tsx","./src/pages/today.tsx","./src/pages/welcome.tsx","./src/pages/you.tsx"],"version":"5.9.3"}

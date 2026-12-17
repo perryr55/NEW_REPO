@@ -4,13 +4,19 @@ messages     one row per Gmail message (the parent)
 chunks       the searchable pieces (the children). An email gives one chunk, or a
              few if it is long; attachments will add their own chunks in Step 5b.
 chunks_fts   FTS5 keyword index (BM25) over chunks. Triggers keep it in step.
+chunk_vectors  bge-m3 embedding of each chunk (float32, L2-normalised), added in Step 5.
 links        hyperlinks from each email, with anchor text, domain and a phishing flag.
 attachments  attachment metadata, recorded now and downloaded later in Step 5b.
 email_insights  category of each email (priority inbox), with its confidence.
 deadlines    dates found in emails; a later email in the thread can supersede one.
 calendar_events  which deadline chains are on Google Calendar, so nothing is added twice.
+opportunities    one row per distinct posting, merged across sources (entity resolution);
+                 mentions are the emails that mention it, events its history.
+drafts       emails the agent has written. Nothing leaves this table for Gmail
+             until a person approves it (chat prompt or dashboard).
 
-Deleting a message deletes its chunks, links and attachments (ON DELETE CASCADE).
+Deleting a message deletes its chunks, vectors, links and attachments (ON DELETE CASCADE).
+Re-saving a message replaces its chunks, so their vectors are dropped and re-embedded.
 """
 import sqlite3
 from pathlib import Path
@@ -461,11 +467,104 @@ CREATE TABLE IF NOT EXISTS social_posts (
 );
 CREATE INDEX IF NOT EXISTS idx_social_posts_due ON social_posts(status, scheduled_at);
 
+-- W1: opportunities found outside email (web pages, company job boards) and the
+-- career pipeline around them. Every web-registered field keeps its quote.
+CREATE TABLE IF NOT EXISTS opportunity_sources (
+    id             TEXT PRIMARY KEY,
+    opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+    kind           TEXT NOT NULL CHECK (kind IN ('web', 'ats')),
+    url            TEXT NOT NULL,
+    fetched_at     INTEGER NOT NULL,
+    text_hash      TEXT,
+    quotes         TEXT NOT NULL DEFAULT '{}',
+    data           TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_opp_sources_opp ON opportunity_sources(opportunity_id);
+
+CREATE TABLE IF NOT EXISTS watchlist (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT NOT NULL,
+    kind      TEXT NOT NULL DEFAULT 'company' CHECK (kind IN ('company', 'lab')),
+    ats       TEXT CHECK (ats IN ('greenhouse', 'lever', 'ashby')),
+    board     TEXT,
+    url       TEXT,
+    keywords  TEXT NOT NULL DEFAULT '[]',
+    active    INTEGER NOT NULL DEFAULT 1,
+    added_at  INTEGER NOT NULL,
+    last_checked INTEGER,
+    last_error   TEXT,
+    UNIQUE (name)
+);
+
+CREATE TABLE IF NOT EXISTS ats_seen (
+    watch_id       INTEGER NOT NULL REFERENCES watchlist(id) ON DELETE CASCADE,
+    job_key        TEXT NOT NULL,
+    first_seen     INTEGER NOT NULL,
+    title          TEXT,
+    kept           INTEGER NOT NULL DEFAULT 0,
+    opportunity_id TEXT,
+    PRIMARY KEY (watch_id, job_key)
+);
+
+CREATE TABLE IF NOT EXISTS discovery_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         INTEGER NOT NULL,
+    query      TEXT NOT NULL,
+    results    INTEGER NOT NULL DEFAULT 0,
+    registered INTEGER NOT NULL DEFAULT 0,
+    note       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS scholars (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    institution TEXT,
+    data        TEXT NOT NULL DEFAULT '{}',
+    fetched_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS contacts (
+    email      TEXT PRIMARY KEY,
+    name       TEXT,
+    org        TEXT,
+    role       TEXT,
+    source     TEXT NOT NULL CHECK (source IN ('csv', 'user')),
+    note       TEXT,
+    added_at   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outreach (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL,
+    to_email       TEXT NOT NULL,
+    scholar_id     TEXT,
+    opportunity_id TEXT,
+    created_at     INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS obligation_overrides (
+    id    TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    note  TEXT,
+    at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS answer_bank (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    question   TEXT NOT NULL,
+    answer     TEXT NOT NULL,
+    tags       TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    uses       INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
 """
+
 
 # Columns added after the first release. CREATE TABLE IF NOT EXISTS does not add
 # columns to a table that already exists, so older databases get them here.
@@ -475,6 +574,9 @@ MIGRATIONS = {
         "cc_addrs": "TEXT NOT NULL DEFAULT ''",
         "is_bulk": "INTEGER NOT NULL DEFAULT 0",
         "list_unsubscribe": "TEXT",
+    },
+    "drafts": {
+        "blockers": "TEXT NOT NULL DEFAULT '[]'",      # unresolved items from reply_readiness; sending asks again
     },
     "deadlines": {
         "effective_ts": "INTEGER",              # when the sentence was written (original date if forwarded)

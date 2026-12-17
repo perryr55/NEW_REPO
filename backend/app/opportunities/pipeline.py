@@ -276,8 +276,9 @@ def list_opportunities(conn, status: str | None = "open", now: float | None = No
         state = "expired" if (r["status"] == "open" and expired) else r["status"]
         if status and state != status:
             continue
-        sources = [x[0] for x in conn.execute("SELECT DISTINCT source FROM opportunity_mentions WHERE opportunity_id=?",
-                                              (r["id"],))]
+        sources = [x[0] for x in conn.execute("SELECT DISTINCT source FROM opportunity_mentions WHERE opportunity_id=? "
+                                              "UNION SELECT DISTINCT kind FROM opportunity_sources WHERE opportunity_id=?",
+                                              (r["id"], r["id"]))]
         first_msg = conn.execute("SELECT m.rfc822_id FROM opportunity_mentions om JOIN messages m ON m.id=om.message_id "
                                  "WHERE om.opportunity_id=? ORDER BY om.effective_ts LIMIT 1", (r["id"],)).fetchone()
         out.append({
@@ -315,7 +316,10 @@ def detail(conn, opp_id: str) -> dict | None:
                 "why": json.loads(x["explanation"])}
                for x in conn.execute("SELECT * FROM opportunity_review WHERE (a=? OR b=?) AND decision IS NULL",
                                      (opp_id, opp_id))]
+    web = [{"kind": w["kind"], "url": w["url"], "fetched": fmt(w["fetched_at"]), "untrusted_quotes": json.loads(w["quotes"]),
+            "data": json.loads(w["data"])}
+           for w in conn.execute("SELECT * FROM opportunity_sources WHERE opportunity_id=? ORDER BY fetched_at", (opp_id,))]
     return {"opportunity_id": opp_id, "title": r["title"], "org": r["org"], "status": r["status"],
             "application_status": r["application_status"], "fields": json.loads(r["fields"]),
-            "job_keys": json.loads(r["job_keys"]), "mentions": mentions, "history": events,
+            "job_keys": json.loads(r["job_keys"]), "mentions": mentions, "web_sources": web, "history": events,
             "possible_duplicates": reviews}

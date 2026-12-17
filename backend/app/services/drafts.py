@@ -1,3 +1,4 @@
+import json
 """Drafts: the only way the agent can prepare an outgoing email.
 
 The agent can create drafts freely; sending needs a person's approval, given
@@ -108,5 +109,11 @@ def approval_text(d: dict) -> str:
         lines.append(f"WARNING: you have never emailed or received mail from: {d['new_recipients']}")
     if d["thread_id"]:
         lines.append("(Reply in an existing thread)")
+    try:
+        blockers = json.loads(d.get("blockers") or "[]")
+    except (TypeError, ValueError):
+        blockers = []
+    if blockers:
+        lines += ["", "NOT RESOLVED when this was drafted (check before sending):"] + [f"- {b}" for b in blockers]
     lines += ["", "-----", d["body"], "-----"]
     return "\n".join(lines)

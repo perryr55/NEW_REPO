@@ -1,0 +1,9 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+// In development the dashboard runs on :5173 and forwards /api to the local
+// Python server (python web_api.py, port 8787).
+export default defineConfig({
+  plugins: [react()],
+  server: { port: 5173, host: "127.0.0.1", proxy: { "/api": "http://127.0.0.1:8787" } },
+});
