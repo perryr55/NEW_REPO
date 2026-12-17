@@ -84,3 +84,4 @@ WEB_TEXT_CHARS = 20000                                 # posting text kept for e
 ATS_TITLE_WORDS = ["intern", "internship", "summer", "trainee", "graduate", "research", "student", "co-op"]
 DISCOVERY_REPEAT_DAYS = 3                              # do not re-run the same web query within this window
 FOLLOW_UP_DAYS = 10                                    # applied this long ago with no news: suggest a follow-up
+SPAM_CHECK_HOURS = 12   # recheck Spam when the last check is older than this

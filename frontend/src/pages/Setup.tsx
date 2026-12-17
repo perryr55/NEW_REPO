@@ -15,12 +15,20 @@ const STAMPS = [
 const GOALS = ["Internships", "Research positions", "Quant finance", "Machine learning", "Software engineering", "Data science"];
 const chip = (on: boolean) => ({ border: "1px solid #33333D", borderRadius: 999, padding: "12px 18px", minHeight: 46, font: "600 14px Inter,sans-serif", cursor: "pointer", background: on ? "#C8F169" : "transparent", color: on ? "#0C0C10" : "#F4F4F6" });
 
+const CATS: [string, string][] = [["research", "Research"], ["software", "Software"], ["data", "Data"], ["ai_ml", "AI and ML"],
+  ["product", "Product"], ["design", "Design"], ["finance", "Finance"], ["consulting", "Consulting"], ["marketing", "Marketing"],
+  ["sales", "Sales"], ["operations", "Operations"], ["hr", "People and HR"], ["law", "Law and policy"], ["health", "Health"],
+  ["education", "Education"], ["core_engineering", "Core engineering"], ["creative", "Creative"], ["public_social", "Social impact"],
+  ["general", "General"]];
+
 export default function Setup() {
   const { data, error, loading, reload } = useApi<any>("/api/today");
   const { data: inbox } = useApi<any>("/api/inbox");
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [cvPath, setCvPath] = useState("~/Documents/CV.pdf");
+  const [cvCat, setCvCat] = useState("");
+  const [cvName, setCvName] = useState("");
   const [about, setAbout] = useState("");
   const [goals, setGoals] = useState<string[]>([]);
   const toast = useToast();
@@ -92,8 +100,13 @@ export default function Setup() {
               </div>
               <div style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
                 <input className="input" style={{ flex: "1 1 280px" }} value={cvPath} onChange={(e) => setCvPath(e.target.value)} aria-label="Path to your CV" />
-                <button className="btn go" disabled={busy} onClick={() => ask(`Build my candidate profile from my CV at ${cvPath}. Use load_cv and submit_cv_extraction; only facts from the file.`, "Hermes read your CV. Check the facts on the You page.")}>{busy ? "Reading…" : "Read my CV"}</button>
+                <button className="btn go" disabled={busy || !cvCat} onClick={() => ask(`Build my candidate profile from my CV at ${cvPath}. Use load_cv(path, category="${cvCat}", cv_name="${cvName || CATS.find((c) => c[0] === cvCat)?.[1] + " CV"}") - I chose this - then submit_cv_extraction; only facts from the file.`, "Hermes read and filed your CV. Check the facts on the You page.")}>{busy ? "Reading…" : "Read my CV"}</button>
               </div>
+              <div className="mono muted" style={{ fontSize: 10, marginTop: 14 }}>What is this CV for? Different CVs for different paths are welcome; add more on the You page.</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                {CATS.map(([k, l]) => <button key={k} type="button" className="chip" onClick={() => setCvCat(k)} style={{ cursor: "pointer", border: 0, background: cvCat === k ? "#8C97FF" : "#26262E", color: cvCat === k ? "#0C0C10" : "#C9C9D1" }}>{l}</button>)}
+              </div>
+              <input className="input" style={{ marginTop: 10 }} placeholder="Name it, e.g. Research CV (optional)" value={cvName} onChange={(e) => setCvName(e.target.value)} />
             </div>
             <label htmlFor="about" className="mono" style={{ display: "block", color: "#A1A1AA", marginTop: 18 }}>Or tell me in a sentence</label>
             <textarea id="about" rows={2} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="2nd-year ECE student at IIT Kharagpur, into ML and quant finance" style={{ width: "100%", marginTop: 8, background: "#0C0C10", border: "1px solid #33333D", borderRadius: 14, padding: 14, color: "#F4F4F6", font: "15px Inter,sans-serif" }} />

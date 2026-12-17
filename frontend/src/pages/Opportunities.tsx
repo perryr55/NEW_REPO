@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, useApi, txt, sender } from "../api";
 import { Empty, ErrorBox, Loading, useToast } from "../components/ui";
+import { CvPick } from "../components/CvVault";
 
 const TABS = [["radar", "Radar"], ["research", "Research leads"], ["tracker", "Tracker"], ["watching", "Watching"]] as const;
 const fitColor = (f: number) => (f >= 70 ? "#C8F169" : f >= 50 ? "#8C97FF" : "#C9C9D1");
@@ -205,6 +206,7 @@ function Dossier({ id, ranked, reload }: { id: string; ranked: boolean; reload: 
             {d.org && <button className="btn" onClick={() => act("/api/watchlist", { name: d.org, url: d.web_sources?.[0]?.url ?? "" }, `Watching ${d.org}.`)}>Watch page</button>}
             <button className="btn" onClick={() => act(`/api/applications/${id}/stage`, { stage: "not_interested" }, "Noted. It will rank lower.")}>Not for me</button>
           </div>
+          <div style={{ marginTop: 14 }}><CvPick oppId={id} /></div>
         </div>
       </div>
     </section>

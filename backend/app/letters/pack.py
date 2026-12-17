@@ -200,12 +200,19 @@ def _skills(conn, match, prof, items) -> dict:
     return {"claimable": claim, "related_only": related, "do_not_claim": avoid}
 
 
-def build(conn, opportunity_id: str, embedder=None, fmt: str = "auto") -> dict:
+def build(conn, opportunity_id: str, embedder=None, fmt: str = "auto", docs: set | None = None) -> dict:
+    """docs: write from these CV versions only (the CV being sent), so the
+    letter never claims what that CV does not show."""
     r = conn.execute("SELECT * FROM opportunities WHERE id=?", (opportunity_id,)).fetchone()
     if r is None:
         return {"ok": False, "error": "Unknown opportunity."}
-    res = service.run(conn, embedder, ids=[opportunity_id], include_applied=True)
-    prof = P.build(conn, embedder)
+    if docs:
+        from app.candidate.recommend import _score
+        prof = P.build(conn, embedder, docs=docs)
+        res = [_score(conn, r, prof, embedder)] if prof is not None else []
+    else:
+        res = service.run(conn, embedder, ids=[opportunity_id], include_applied=True)
+        prof = P.build(conn, embedder)
     if not res or prof is None:
         return {"ok": False, "error": "No profile yet: build it first (candidate-profile skill)."}
     match = res[0]

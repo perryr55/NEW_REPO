@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, useApi, txt } from "../api";
 import { ErrorBox, Loading, useToast } from "../components/ui";
+import CvVault from "../components/CvVault";
 
 const PIN = ["#C8F169", "#FF8A3C", "#8C97FF", "#F3B4FF"];
 const TILT = [-1.2, 0.8, -0.4, 1.1];
@@ -29,9 +30,9 @@ export default function You() {
         <Voice s={data.style} />
         <Ticket prefs={p.preferences ?? {}} reload={reload} />
       </div>
+      <CvVault />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "flex-start" }}>
         <Memory items={data.memory ?? []} />
-        <Drawer cvs={data.cvs ?? []} reload={reload} />
       </div>
       <section className="card between">
         <div><div className="anton" style={{ fontSize: 20 }}>LinkedIn</div>
@@ -164,38 +165,6 @@ function Memory({ items }: { items: any[] }) {
             <button className="btn sm" onClick={() => forget(m.text)}>Forget</button>
           </div>
         ))}
-      </div>
-    </section>
-  );
-}
-
-function Drawer({ cvs, reload }: { cvs: any[]; reload: () => void }) {
-  const toast = useToast();
-  const [path, setPath] = useState("~/Documents/CV.pdf");
-  const [open, setOpen] = useState(cvs.length === 0);
-  const [busy, setBusy] = useState(false);
-  const read = async () => {
-    setBusy(true);
-    try { const r = await api("/api/ask", { body: { question: `${cvs.length ? "Update" : "Build"} my candidate profile from my CV at ${path}. Use load_cv and submit_cv_extraction; only facts from the file. Tell me what needs my review.` } }); toast(r.ok ? "Hermes read your CV." : r.error); reload(); }
-    catch (e: any) { toast(e.message); } finally { setBusy(false); }
-  };
-  return (
-    <section className="card" style={{ flex: "1 1 340px", minWidth: 0 }}>
-      <h2 className="anton" style={{ margin: 0, fontSize: 24 }}>CV drawer</h2>
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
-        {cvs.map((c, i) => (
-          <div key={c.id} style={{ background: "#0F0F14", border: `1px solid ${i === 0 ? "#C8F169" : "#26262E"}`, borderRadius: 16, padding: "14px 16px" }}>
-            <div className="between"><b>{c.filename ?? `CV ${c.id}`}</b>{i === 0 && <span className="mono" style={{ fontSize: 10, color: "#C8F169" }}>newest</span>}</div>
-            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>Loaded {new Date(c.loaded * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · {c.facts} facts</div>
-          </div>
-        ))}
-        {open ? (
-          <div style={{ border: "2px dashed #33333D", borderRadius: 16, padding: 14 }}>
-            <label className="mono muted" htmlFor="cvp">Path to your CV (Downloads, Documents or Desktop)</label>
-            <input id="cvp" className="input" style={{ marginTop: 8 }} value={path} onChange={(e) => setPath(e.target.value)} />
-            <button className="btn go" style={{ marginTop: 10 }} disabled={busy} onClick={read}>{busy ? "Reading…" : cvs.length ? "Read the newer CV" : "Read my CV"}</button>
-          </div>
-        ) : <button type="button" onClick={() => setOpen(true)} style={{ border: "2px dashed #33333D", borderRadius: 16, padding: 18, background: "transparent", color: "#C9C9D1", cursor: "pointer", font: "15px Inter,sans-serif" }}>Add a newer CV</button>}
       </div>
     </section>
   );

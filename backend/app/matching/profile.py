@@ -48,8 +48,11 @@ class Profile:
         return "student" if (d.year, d.month) < (grad, 7) else "graduate"
 
 
-def profile_hash(conn) -> str:
+def profile_hash(conn, docs: set | None = None) -> str:
     h = hashlib.sha1()
+    h.update(json.dumps(sorted(docs) if docs is not None else None).encode())
+    for row in conn.execute("SELECT document_id, entity_type, entity_key, entity_id FROM cand_members ORDER BY 1, 2, 3"):
+        h.update(json.dumps(list(row)).encode())
     for q in ("SELECT id, status, value FROM profile_facts WHERE active=1 ORDER BY id",
               "SELECT id, decision, skill_id FROM skill_mentions WHERE active=1 ORDER BY id",
               "SELECT url, fetched_at FROM github_evidence ORDER BY url"):
@@ -68,13 +71,15 @@ def _entity_text(etype: str, key: str, facts: list[dict]) -> str:
     return " ".join(dict.fromkeys(parts))[:1200]
 
 
-def build(conn, embedder=None) -> "Profile | None":
-    accepted = store.facts(conn, accepted_only=True)
+def build(conn, embedder=None, docs: set | None = None) -> "Profile | None":
+    """The profile as matching sees it; docs restricts it to what given CV
+    versions show (plus what the user said), to score one CV against a posting."""
+    accepted = store.facts(conn, accepted_only=True, docs=docs)
     if not accepted:
         return None
     cand = {f["field"]: f["value"] for f in accepted if f["entity_type"] == "candidate"}
     prefs = {f["field"]: f["value"] for f in accepted if f["entity_type"] == "preference"}
-    items = store.evidence_items(conn)
+    items = store.evidence_items(conn, docs=docs)
     bg = background.build(items, conn)
     direct, claimable = set(), set()
     for it in items:
@@ -111,4 +116,4 @@ def build(conn, embedder=None) -> "Profile | None":
         programme_years=cand.get("programme_years") or (degree or {}).get("years"), quals=quals,
         availability=window(prefs.get("availability")), scores=bg["scores"], detail=bg["detail"],
         direct=direct, claimable=claimable, entities=entities,
-        occupations=[o["occupation"] for o in bg["occupations"][:3]], hash=profile_hash(conn))
+        occupations=[o["occupation"] for o in bg["occupations"][:3]], hash=profile_hash(conn, docs))

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, useApi, sender, txt, plural } from "../api";
 import { ErrorBox, Loading, useToast } from "../components/ui";
@@ -152,6 +152,7 @@ function Mission({ data }: { data: any }) {
               ))}
             </div>
           </Link>
+          <SpamRescue initial={data.spam} />
         </div>
       </div>
 
@@ -275,8 +276,80 @@ function DayOne({ data, reload }: { data: any; reload: () => void }) {
             <span className="mono muted">Tomorrow</span><span style={{ fontWeight: 600 }}>{data.next_briefing ? "Your briefing at 07:30 on WhatsApp" : "Your first briefing at 07:30 on WhatsApp"}</span>
             <span className="muted" style={{ fontSize: 13 }}>{data.next_briefing ? "If nothing new arrives, I won’t message you." : "Ask Hermes on WhatsApp: “every morning at 7:30, send me my briefing”. If nothing new arrives, I won’t message you."}</span>
           </div>
+          {data.setup.synced && <div style={{ gridColumn: "1 / -1" }}><SpamRescue initial={data.spam} /></div>}
         </section>
       </div>
     </div>
+  );
+}
+
+/* ---------------- rescued from spam ----------------
+   Lost-and-found tags for real mail Gmail filed as spam. Only headers were read;
+   the person rescues it in Gmail with "Not spam". */
+const TAG: Record<string, { label: string; color: string }> = {
+  known: { label: "Someone you know", color: "#C8F169" },
+  watched: { label: "Company you watch", color: "#8C97FF" },
+  keyword: { label: "Matches your search", color: "#FFD84D" },
+};
+const clock = (ts?: number | null) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+
+function SpamRescue({ initial }: { initial: any }) {
+  const toast = useToast();
+  const [spam, setSpam] = useState<any>(initial ?? { items: [], stale: true });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const tried = useRef(false);
+  const check = async (quiet = false) => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api("/api/spam/check", { method: "POST" });
+      setSpam(r);
+      if (!quiet) toast(r.items.length ? `${plural(r.items.length, "message")} in Spam may be yours` : `Checked ${plural(r.scanned, "message")} in Spam: nothing of yours`);
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => { if (spam?.stale && !tried.current) { tried.current = true; check(true); } }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const dismiss = async (id: string) => {
+    await api(`/api/spam/${encodeURIComponent(id)}/dismiss`, { method: "POST" });
+    setSpam({ ...spam, items: spam.items.filter((i: any) => i.message_id !== id) });
+  };
+  const items: any[] = spam?.items ?? [];
+  return (
+    <section style={{ border: "1.5px dashed #3A3A44", borderRadius: 22, padding: "18px 20px" }}>
+      <div className="between" style={{ alignItems: "baseline", gap: 10 }}>
+        <span className="anton" style={{ fontSize: 20 }}>Lost &amp; found <span style={{ color: "#8A8A94" }}>· Spam</span></span>
+        <button type="button" className="btn sm" disabled={busy} onClick={() => check()}>{busy ? "Checking…" : "Check now"}</button>
+      </div>
+      <div className="mono" style={{ fontSize: 10, color: "#8A8A94", marginTop: 6 }}>
+        Headers only · bodies never read{spam?.last_checked ? ` · checked ${clock(spam.last_checked)} · ${plural(spam.last_scanned ?? 0, "message")}` : ""}
+      </div>
+      {error && <p style={{ color: "#FF8A3C", fontSize: 13, margin: "10px 0 0" }}>{error}</p>}
+      {!busy && !error && spam?.last_checked && items.length === 0 && <p className="muted" style={{ fontSize: 13, margin: "12px 0 0" }}>Nothing of yours in Spam from the last 30 days.</p>}
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: items.length ? 14 : 0 }}>
+        {items.slice(0, 5).map((i, n) => {
+          const t = TAG[i.strength] ?? TAG.keyword;
+          const faked = i.auth === "failed";
+          return (
+            <div key={i.message_id} style={{ position: "relative", background: "#FFE98A", color: "#0C0C10", borderRadius: "6px 14px 14px 6px",
+              padding: "12px 14px 12px 34px", transform: `rotate(${n % 2 ? 0.6 : -0.6}deg)`, clipPath: "polygon(14px 0,100% 0,100% 100%,14px 100%,0 50%)" }}>
+              <span style={{ position: "absolute", left: 16, top: "50%", width: 9, height: 9, marginTop: -4.5, borderRadius: 9, background: "#0C0C10" }} />
+              <div className="between" style={{ gap: 8 }}>
+                <span className="chip" style={{ background: faked ? "#FF8A3C" : t.color }}>{faked ? "Sender may be faked" : t.label}</span>
+                <span className="mono" style={{ fontSize: 10, color: "#3F3F46" }}>{clock(i.ts)}</span>
+              </div>
+              <div style={{ fontWeight: 600, fontSize: 14, marginTop: 8 }}>{sender(i.sender)} <span style={{ fontWeight: 400, color: "#3F3F46" }}>{i.sender_email}</span></div>
+              <div style={{ fontSize: 13, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i.subject || "(no subject)"}</div>
+              <div className="serif" style={{ fontSize: 15, marginTop: 6, color: "#26262E" }}>{i.reasons.join("; ")}</div>
+              <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                <a className="btn sm dark" href={i.gmail_url} target="_blank" rel="noreferrer noopener">Open in Gmail</a>
+                <button type="button" className="btn sm" style={{ borderColor: "#0C0C10", color: "#0C0C10" }} onClick={() => dismiss(i.message_id)}>Not mine</button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {items.length > 0 && <p className="dim" style={{ fontSize: 12, margin: "12px 0 0" }}>If it is real, press "Not spam" in Gmail. The next sync reads it like any other mail.</p>}
+    </section>
   );
 }

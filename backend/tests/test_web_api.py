@@ -155,3 +155,45 @@ def test_w1_routes(client, monkeypatch):
     assert client.get("/api/answers", headers=H).json()["answers"][0]["id"] == aid
     assert client.post(f"/api/answers/{aid}/delete", headers=H).json()["ok"]
     assert client.get("/api/research?topic=x", headers=H).status_code == 400
+
+
+def test_spam_rescue_routes(client, monkeypatch):
+    from tests.test_spam_watch import SPAM, FakeGmail
+    monkeypatch.setattr(gmail_client, "get_gmail", lambda: FakeGmail(SPAM))
+    assert client.get("/api/today", headers=H).json()["spam"]["stale"] is True
+    r = client.post("/api/spam/check", headers=H).json()
+    assert r["ok"] and r["scanned"] == 5 and r["items"]
+    mid = r["items"][0]["message_id"]
+    assert client.post(f"/api/spam/{mid}/dismiss", headers=H).json()["ok"]
+    assert mid not in {i["message_id"] for i in client.get("/api/spam", headers=H).json()["items"]}
+    assert any(a["tool"] == "web_spam_check" and a["by"] == "you" for a in X.activity(20))
+
+
+def test_cv_vault_routes(client):
+    from app.profile import store
+    from app.storage.db import connect
+    from tests.test_cv_vault import FIN, FIN_X, RES, RES_X
+    conn = connect()
+    d1 = store.add_document(conn, {"text": FIN, "filename": "f.pdf"})
+    store.submit_extraction(conn, d1, FIN_X)
+    conn.close()
+    v = client.get("/api/cvs", headers=H).json()
+    assert v["not_filed"][0]["document_id"] == d1 and any(r["kind"] == "unfiled" for r in v["review"])
+    assert client.post("/api/cvs/file", headers=H, json={"document_id": d1}).status_code == 400   # category first
+    f = client.post("/api/cvs/file", headers=H, json={"document_id": d1, "category": "finance", "name": "Finance CV"}).json()
+    assert f["ok"] and f["cv_vault"]["chunks"]["claim"] >= 3
+    conn = connect()
+    d2 = store.add_document(conn, {"text": RES, "filename": "r.pdf"})
+    store.submit_extraction(conn, d2, RES_X)
+    conn.close()
+    client.post("/api/cvs/file", headers=H, json={"document_id": d2, "category": "research", "name": "Research CV"})
+    v = client.get("/api/cvs", headers=H).json()
+    assert [c["name"] for c in v["cvs"]] == ["Finance CV", "Research CV"] and v["graph"]["nodes"]["CV"] == 2
+    # without embeddings, the shared dataset and loan count merge the two credit projects; their ROC-AUC differs
+    q = next(r for r in v["review"] if r["kind"] == "metric")
+    assert client.post(f"/api/cvs/decide/metric/{q['id']}", headers=H, json={"answer": "maybe"}).status_code == 400
+    assert client.post(f"/api/cvs/decide/metric/{q['id']}", headers=H, json={"answer": "separate"}).json()["ok"]
+    ev = client.get("/api/cvs/evidence?q=Freddie+Mac+loans", headers=H).json()
+    assert "Freddie Mac" in ev["results"][0]["quote"] and ev["results"][0]["project_or_role"] == "Mortgage Default Risk Modelling"
+    assert client.post(f"/api/cvs/variant/{v['cvs'][1]['variant_id']}", headers=H,
+                       json={"use_for": ["research"]}).json()["ok"]

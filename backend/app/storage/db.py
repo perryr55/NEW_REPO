@@ -563,6 +563,174 @@ CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- ---------------- CV vault (multiple CVs: variants, versions) ----------------
+-- A variant is one purpose (a "Finance CV", a "Research CV"); its versions are
+-- revisions of that document. cv_documents rows are the versions (see MIGRATIONS).
+CREATE TABLE IF NOT EXISTS cv_variants (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    name           TEXT NOT NULL UNIQUE,
+    category       TEXT NOT NULL,            -- key from app.candidate.categories, or 'other'
+    custom_label   TEXT,                     -- the user's own words when category = 'other'
+    use_for        TEXT NOT NULL DEFAULT '["all"]',   -- task kinds this CV may be used for
+    created_at     INTEGER NOT NULL,
+    archived       INTEGER NOT NULL DEFAULT 0
+);
+
+-- Contextual chunks at four levels: document > section > entity > claim.
+-- original_text is the CV's exact words (citable); context_text is a header
+-- written by code from the structure (never cited as a quote).
+CREATE TABLE IF NOT EXISTS cv_chunks (
+    id             TEXT PRIMARY KEY,
+    document_id    INTEGER NOT NULL REFERENCES cv_documents(id) ON DELETE CASCADE,
+    level          TEXT NOT NULL,            -- document | section | entity | claim
+    parent_id      TEXT,
+    position       INTEGER NOT NULL,
+    section_kind   TEXT,
+    section_heading TEXT,
+    entity_type    TEXT,
+    entity_key     TEXT,                     -- name as written in this CV
+    claim_kind     TEXT,                     -- outcome | method | responsibility | tool | credential | description | other
+    original_text  TEXT NOT NULL,
+    span_start     INTEGER,
+    span_end       INTEGER,
+    context_text   TEXT NOT NULL,
+    numbers        TEXT NOT NULL DEFAULT '[]',
+    norm_hash      TEXT NOT NULL             -- hash of the normalised original: equal across versions when unchanged
+);
+CREATE INDEX IF NOT EXISTS idx_cv_chunks_doc ON cv_chunks(document_id, level);
+CREATE INDEX IF NOT EXISTS idx_cv_chunks_hash ON cv_chunks(norm_hash);
+CREATE VIRTUAL TABLE IF NOT EXISTS cv_chunks_fts USING fts5(chunk_id UNINDEXED, context_text, original_text);
+
+-- Embeddings: one cache row per distinct text (reused across versions), and
+-- one row per view (claim, entity, document, domain, candidate).
+CREATE TABLE IF NOT EXISTS cv_embed_cache (
+    text_hash      TEXT PRIMARY KEY,
+    model          TEXT NOT NULL,
+    vec            BLOB NOT NULL,
+    created_at     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cv_views (
+    level          TEXT NOT NULL,            -- claim | entity | document | domain | candidate
+    owner_id       TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    vec            BLOB NOT NULL,
+    meta           TEXT NOT NULL DEFAULT '{}',
+    updated_at     INTEGER NOT NULL,
+    PRIMARY KEY (level, owner_id)
+);
+
+-- Cross-CV entity resolution: one canonical entity per real project / role /
+-- degree, however many CVs describe it and under whatever name.
+CREATE TABLE IF NOT EXISTS cand_entities (
+    id             TEXT PRIMARY KEY,
+    etype          TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    created_at     INTEGER NOT NULL,
+    withdrawn      INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS cand_members (
+    document_id    INTEGER NOT NULL REFERENCES cv_documents(id) ON DELETE CASCADE,
+    entity_type    TEXT NOT NULL,
+    entity_key     TEXT NOT NULL,
+    entity_id      TEXT NOT NULL REFERENCES cand_entities(id),
+    method         TEXT NOT NULL,            -- new | exact | resolved | user | lineage
+    score          REAL,
+    created_at     INTEGER NOT NULL,
+    PRIMARY KEY (document_id, entity_type, entity_key)
+);
+CREATE TABLE IF NOT EXISTS cand_pairs (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id    INTEGER NOT NULL,
+    entity_type    TEXT NOT NULL,
+    entity_key     TEXT NOT NULL,
+    entity_id      TEXT NOT NULL,
+    score          REAL NOT NULL,
+    features       TEXT NOT NULL,
+    verdict        TEXT NOT NULL,            -- same | different | review
+    decided_by     TEXT NOT NULL,            -- auto | user
+    created_at     INTEGER NOT NULL,
+    decided_at     INTEGER,
+    UNIQUE (document_id, entity_type, entity_key, entity_id)
+);
+
+-- What changed between a version and the one before it, and what the user decided.
+CREATE TABLE IF NOT EXISTS cv_changes (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id    INTEGER NOT NULL,
+    parent_id      INTEGER NOT NULL,
+    kind           TEXT NOT NULL,            -- added | modified | removed | unchanged
+    section_kind   TEXT,
+    entity_id      TEXT,
+    old_chunk      TEXT,
+    new_chunk      TEXT,
+    detail         TEXT NOT NULL DEFAULT '{}',
+    decision       TEXT NOT NULL DEFAULT 'n/a',   -- removed: pending | keep | withdraw
+    created_at     INTEGER NOT NULL,
+    decided_at     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_cv_changes_doc ON cv_changes(document_id, kind);
+
+CREATE TABLE IF NOT EXISTS cand_conflicts (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL,            -- metric | proficiency
+    entity_id      TEXT,
+    a_chunk        TEXT NOT NULL,
+    b_chunk        TEXT NOT NULL,
+    detail         TEXT NOT NULL,
+    decision       TEXT NOT NULL DEFAULT 'pending',  -- pending | correction | separate | dismissed
+    created_at     INTEGER NOT NULL,
+    decided_at     INTEGER,
+    UNIQUE (kind, a_chunk, b_chunk)
+);
+
+-- Candidate knowledge graph. Nodes and typed edges with provenance and two
+-- times: valid_* (when it was true in the world, if known) and recorded_at /
+-- retracted_at (when Hermes learned it and when it stopped believing it).
+CREATE TABLE IF NOT EXISTS kg_nodes (
+    id             TEXT PRIMARY KEY,
+    type           TEXT NOT NULL,
+    label          TEXT NOT NULL,
+    props          TEXT NOT NULL DEFAULT '{}',
+    recorded_at    INTEGER NOT NULL,
+    retracted_at   INTEGER
+);
+CREATE TABLE IF NOT EXISTS kg_edges (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    src            TEXT NOT NULL,
+    type           TEXT NOT NULL,
+    dst            TEXT NOT NULL,
+    weight         REAL NOT NULL DEFAULT 1.0,
+    derivation     TEXT NOT NULL,            -- stated | extracted | resolved | inferred | taxonomy | user
+    evidence       TEXT NOT NULL DEFAULT '[]',
+    valid_from     TEXT,
+    valid_to       TEXT,
+    recorded_at    INTEGER NOT NULL,
+    retracted_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_kg_src ON kg_edges(src, type) WHERE retracted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_kg_dst ON kg_edges(dst, type) WHERE retracted_at IS NULL;
+
+-- Facts and skill mentions of archived versions are parked (made inactive) and
+-- restored exactly when the version becomes active again.
+CREATE TABLE IF NOT EXISTS cv_parked (
+    kind           TEXT NOT NULL,            -- fact | mention
+    item_id        TEXT NOT NULL,
+    document_id    INTEGER NOT NULL,
+    PRIMARY KEY (kind, item_id)
+);
+
+-- The exact CV version sent with each application.
+CREATE TABLE IF NOT EXISTS application_snapshots (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    opportunity_id TEXT NOT NULL,
+    document_id    INTEGER NOT NULL,
+    sha256         TEXT NOT NULL,
+    variant_name   TEXT,
+    version_no     INTEGER,
+    letter_id      INTEGER,
+    recorded_at    INTEGER NOT NULL
+);
 """
 
 
@@ -577,6 +745,14 @@ MIGRATIONS = {
     },
     "drafts": {
         "blockers": "TEXT NOT NULL DEFAULT '[]'",      # unresolved items from reply_readiness; sending asks again
+    },
+    "cv_documents": {
+        "variant_id": "INTEGER",                # cv_variants.id; NULL until the user files it
+        "version_no": "INTEGER",
+        "parent_id": "INTEGER",                 # the version this one revises
+        "state": "TEXT NOT NULL DEFAULT 'unfiled'",   # unfiled | active | archived
+        "label": "TEXT",
+        "filed_at": "INTEGER",
     },
     "deadlines": {
         "effective_ts": "INTEGER",              # when the sentence was written (original date if forwarded)

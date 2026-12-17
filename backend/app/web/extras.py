@@ -192,14 +192,24 @@ _FRIENDLY = {
     "fetch_item": "Fetched an article", "check_notes": "Checked notes", "reading_sources": "Updated newsletters",
     "register_opportunity": "Registered an opening (quote checked)", "discovery": "Discovery", "academic_search": "Searched papers",
     "research_alignment": "Checked research alignment", "watchlist": "Watchlist", "watchlist_check": "Checked watched job boards",
+    "web_spam_check": "Checked Spam for real mail (dashboard, headers only)",
+    "web_cv_file": "Filed a CV in the vault",
+    "web_cv_variant": "Changed a CV's name, category or use",
+    "web_cv_set_active": "Switched the version of a CV in use",
+    "web_cv_decide": "Answered a question about your CVs",
+    "cvs": "Looked after your CVs",
+    "review_cvs": "Asked you about your CVs",
+    "candidate_evidence": "Searched your experience across CVs",
+    "recommend_cv": "Chose which CV to send",
+    "spam_check_script": "Checked Spam for real mail (headers only)",
     "applications": "Tracker", "contacts": "Contacts", "outreach_pack": "Prepared outreach facts", "answer_bank": "Answer bank",
     "obligations": "Read obligations", "reply_readiness": "Checked what a reply needs", "followups": "Timed follow-ups",
     "mail_changes": "Looked for changed plans", "documents": "Looked up document versions",
     "web_ask": "You asked Hermes (dashboard)", "web_routine": "Routine control (dashboard)",
 }
-_SCRIPT = {"watchlist_check", "publish_due_posts"}
+_SCRIPT = {"watchlist_check", "publish_due_posts", "spam_check_script"}
 _KEEP = ("outcome", "count", "returned", "mode", "confidence", "added", "embedded", "ok", "status", "shown", "errors",
-         "action", "verdict", "new", "checked", "kind")
+         "action", "verdict", "new", "checked", "kind", "scanned", "flagged")
 
 
 def activity(limit: int = 60) -> list[dict]:

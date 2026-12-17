@@ -130,8 +130,44 @@ def today(req):
     try:
         b = compose(conn, T._embedder_or_none(), mark=False, reading_limit=6)
         outbox = len(list_drafts(conn, "pending")) + len(P.listing(conn, "draft", 50)) + len(P.listing(conn, "scheduled", 50))
+        from app.reply import spam_watch as SW
         return ok({"briefing": b, "outbox": outbox, "waiting": X.waiting_on_them(conn)[:5], "setup": setup(conn),
-                   "activity": X.activity(8), **_desk(conn)})
+                   "activity": X.activity(8), "spam": SW.listing(conn), **_desk(conn)})
+    finally:
+        conn.close()
+
+
+def spam_check(req):
+    """Headers of recent Spam only; see app/reply/spam_watch.py for what is and is not read."""
+    from app.reply import spam_watch as SW
+    from app.services.gmail_client import GmailNotConfigured, get_gmail
+    try:
+        gmail = get_gmail()
+    except GmailNotConfigured as e:
+        return ok({"ok": False, "error": str(e)}, 400)
+    conn = connect()
+    try:
+        out = SW.check(conn, gmail)
+        audit.log("web_spam_check", scanned=out.get("scanned", 0), flagged=len(out.get("items", [])), ok=out["ok"])
+        return ok(out, 200 if out["ok"] else 502)
+    finally:
+        conn.close()
+
+
+def spam_list(req):
+    from app.reply import spam_watch as SW
+    conn = connect()
+    try:
+        return ok(SW.listing(conn))
+    finally:
+        conn.close()
+
+
+def spam_dismiss(req):
+    from app.reply import spam_watch as SW
+    conn = connect()
+    try:
+        return ok(SW.dismiss(conn, req.path_params["message_id"]))
     finally:
         conn.close()
 
@@ -583,8 +619,159 @@ def documents_list(req):
     return ok(T.documents(query=req.query_params.get("q", "")))
 
 
+
+# ---------------- several CVs (the dashboard is the user: decisions here are theirs) ----------------
+
+def cv_vault(req):
+    from app.candidate import categories as CATS
+    from app.candidate import graph as G
+    from app.candidate import pipeline as PL
+    from app.candidate import vault as VA
+    from app.candidate import views as V
+    conn = connect()
+    try:
+        cand = conn.execute("SELECT meta FROM cv_views WHERE level='candidate' AND owner_id='me'").fetchone()
+        stats = G.stats(conn)
+        return ok({"cvs": VA.variants(conn), "not_filed": VA.unfiled(conn), "review": PL.review(conn),
+                   "categories": CATS.menu(), "fields": V.domains(conn)[:8],
+                   "emphasis": json.loads(cand["meta"]).get("emphasis") if cand else None,
+                   "map": G.map_view(conn), "graph": stats,
+                   "knowledge": {"projects_and_roles": conn.execute(
+                       "SELECT COUNT(DISTINCT m.entity_id) FROM cand_members m JOIN cand_entities e ON e.id=m.entity_id "
+                       "WHERE e.withdrawn=0").fetchone()[0],
+                       "claims": len(V.live_claims(conn)), "skills": stats["nodes"].get("Skill", 0)}})
+    finally:
+        conn.close()
+
+
+async def cv_file(req):
+    from app.candidate import pipeline as PL
+    from app.candidate import vault as VA
+    d = await body(req)
+    conn = connect()
+    try:
+        try:
+            out = VA.file(conn, int(d.get("document_id") or 0), d.get("category") or None, d.get("variant_id") or None,
+                          d.get("name") or None, d.get("custom_label") or None, use_for=d.get("use_for"))
+        except VA.VaultError as e:
+            return ok({"ok": False, "error": str(e)}, 400)
+        if conn.execute("SELECT 1 FROM profile_facts WHERE document_id=? LIMIT 1", (out["document_id"],)).fetchone():
+            out["cv_vault"] = PL.refresh(conn, out["document_id"], T._embedder_or_none())
+        audit.log("web_cv_file", document_id=out["document_id"])
+        return ok(out)
+    finally:
+        conn.close()
+
+
+async def cv_variant(req):
+    from app.candidate import pipeline as PL
+    from app.candidate import vault as VA
+    d = await body(req)
+    vid = int(req.path_params["variant_id"])
+    conn = connect()
+    try:
+        try:
+            if d.get("archive"):
+                out = VA.archive_variant(conn, vid)
+            else:
+                out = VA.update_variant(conn, vid, d.get("name") or None, d.get("category") or None,
+                                        d.get("custom_label") or None, d.get("use_for"))
+                conn.commit()
+        except VA.VaultError as e:
+            return ok({"ok": False, "error": str(e)}, 400)
+        PL.after_decision(conn, T._embedder_or_none())
+        audit.log("web_cv_variant", variant_id=vid)
+        return ok(out)
+    finally:
+        conn.close()
+
+
+async def cv_active(req):
+    from app.candidate import pipeline as PL
+    from app.candidate import vault as VA
+    d = await body(req)
+    conn = connect()
+    try:
+        try:
+            out = VA.set_active(conn, int(d.get("document_id") or 0))
+        except VA.VaultError as e:
+            return ok({"ok": False, "error": str(e)}, 400)
+        PL.after_decision(conn, T._embedder_or_none())
+        audit.log("web_cv_set_active", document_id=d.get("document_id"))
+        return ok(out)
+    finally:
+        conn.close()
+
+
+def cv_compare(req):
+    conn = connect()
+    try:
+        return ok(T._compare(conn, _int(req.query_params.get("a"), 0, 0, 10**9), _int(req.query_params.get("b"), 0, 0, 10**9)))
+    finally:
+        conn.close()
+
+
+async def cv_decide(req):
+    from app.candidate import changes as CH
+    from app.candidate import pipeline as PL
+    from app.candidate import resolve as RV
+    d = await body(req)
+    kind, item = req.path_params["kind"], int(req.path_params["item"])
+    answer = str(d.get("answer") or "")
+    conn = connect()
+    try:
+        if kind == "same_project" and answer in ("same", "different"):
+            out = RV.decide(conn, item, answer == "same")
+        elif kind == "left_out" and answer in ("keep", "withdraw"):
+            out = CH.decide_removal(conn, item, answer == "keep")
+        elif kind == "metric" and answer in ("separate", "a", "b"):
+            out = CH.decide_conflict(conn, item, "separate" if answer == "separate" else "correction",
+                                     None if answer == "separate" else answer)
+        elif kind == "proficiency" and answer in ("accept", "dismiss"):
+            out = CH.decide_conflict(conn, item, answer)
+        else:
+            return ok({"ok": False, "error": "Unknown question or answer."}, 400)
+        out["after"] = PL.after_decision(conn, T._embedder_or_none())
+        audit.log("web_cv_decide", kind=kind, answer=answer)
+        return ok(out)
+    finally:
+        conn.close()
+
+
+def cv_evidence(req):
+    from app.candidate import retrieval as CR
+    q = (req.query_params.get("q") or "").strip()
+    if not q:
+        return ok({"ok": True, "results": []})
+    conn = connect()
+    try:
+        return ok(CR.search(conn, q[:300], T._embedder_or_none(), 8, None, req.query_params.get("history") == "1"))
+    finally:
+        conn.close()
+
+
+def cv_recommend(req):
+    from app.candidate import recommend as RC
+    conn = connect()
+    try:
+        return ok(RC.recommend(conn, req.path_params["opp_id"], T._embedder_or_none(), req.query_params.get("task") or "jobs"))
+    finally:
+        conn.close()
+
+
+def cv_project(req):
+    from app.candidate import retrieval as CR
+    conn = connect()
+    try:
+        return ok(CR.entity_card(conn, req.path_params["entity_id"]))
+    finally:
+        conn.close()
+
+
 ROUTES = [
     Route("/api/status", status), Route("/api/today", today), Route("/api/sync", sync, methods=["POST"]),
+    Route("/api/spam", spam_list), Route("/api/spam/check", spam_check, methods=["POST"]),
+    Route("/api/spam/{message_id}/dismiss", spam_dismiss, methods=["POST"]),
     Route("/api/inbox", inbox), Route("/api/thread/{thread_id}", thread), Route("/api/drafts", new_draft, methods=["POST"]),
     Route("/api/ask", ask, methods=["POST"]),
     Route("/api/outbox", outbox), Route("/api/outbox/email/{draft_id}/{action:str}", email_decision, methods=["POST"]),
@@ -594,6 +781,12 @@ ROUTES = [
     Route("/api/deadlines", deadlines), Route("/api/deadlines/ics", export_ics, methods=["POST"]),
     Route("/api/reads", reads), Route("/api/reads/{item_id}", read_item), Route("/api/reads-feedback", read_feedback, methods=["POST"]),
     Route("/api/profile", profile), Route("/api/profile/review", profile_review, methods=["POST"]),
+    Route("/api/cvs", cv_vault), Route("/api/cvs/file", cv_file, methods=["POST"]),
+    Route("/api/cvs/active", cv_active, methods=["POST"]), Route("/api/cvs/compare", cv_compare),
+    Route("/api/cvs/evidence", cv_evidence), Route("/api/cvs/recommend/{opp_id}", cv_recommend),
+    Route("/api/cvs/project/{entity_id}", cv_project),
+    Route("/api/cvs/variant/{variant_id:int}", cv_variant, methods=["POST"]),
+    Route("/api/cvs/decide/{kind}/{item:int}", cv_decide, methods=["POST"]),
     Route("/api/profile/update", profile_update, methods=["POST"]),
     Route("/api/search", search), Route("/api/hermes", hermes),
     Route("/api/hermes/routines/{job_id}/{action:str}", routine_action, methods=["POST"]),

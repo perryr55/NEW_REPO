@@ -437,12 +437,18 @@ def get_profile() -> dict:
 
 
 @mcp.tool
-def load_cv(path: str = "", text: str = "") -> dict:
-    """Load the CV the user chose: a file path they gave (PDF, DOCX, TXT, MD in
-    Downloads, Documents, Desktop or backend/data/cv) or text they pasted. A
-    private copy is kept; later steps use the returned document_id. Returns the
-    CV text (phone numbers removed), its sections, facts found by code and the
-    extraction format. Then extract and call submit_cv_extraction."""
+def load_cv(path: str = "", text: str = "", category: str = "", cv_name: str = "", update_of: int = 0,
+            custom_category: str = "") -> dict:
+    """Load a CV the user chose: a file path they gave (PDF, DOCX, TXT, MD in
+    Downloads, Documents, Desktop or backend/data/cv) or text they pasted. The
+    user may keep several CVs (a Research CV, a Finance CV...), each with versions.
+    Filing: if the user already said, pass category (see cvs(action="categories"))
+    with cv_name for a new CV, or update_of=<variant id> for a new version of an
+    existing CV. Otherwise this returns category suggestions and the CVs it may
+    update: ASK THE USER which it is, then cvs(action="file"). Never pick the
+    category yourself. Returns the CV text (phone numbers removed), sections,
+    facts found by code and the extraction format; then extract and call
+    submit_cv_extraction."""
     from app.ingestion.safety import injection_flags
     from app.profile import store
     from app.profile.cv_reader import CVError, clean, hints, read_cv_file
@@ -461,9 +467,26 @@ def load_cv(path: str = "", text: str = "") -> dict:
         return {"ok": False, "error": str(e)}
     conn = connect()
     try:
+        from app.candidate import categories as CATS
+        from app.candidate import vault as VA
+
         doc_id = store.add_document(conn, doc)
         audit.log("load_cv", document_id=doc_id, chars=len(doc["text"]), from_file=bool(path))
-        return {"ok": True, "document_id": doc_id, "chars": len(doc["text"]), "cv_text": doc["text"],
+        filing = None
+        row = conn.execute("SELECT variant_id FROM cv_documents WHERE id=?", (doc_id,)).fetchone()
+        if row["variant_id"] is not None:
+            filing = {"filed_as": VA.label(conn, doc_id), "note": "This exact CV was loaded before."}
+        elif update_of or category:
+            try:
+                filing = VA.file(conn, doc_id, category or None, update_of or None, cv_name or None, custom_category or None)
+            except VA.VaultError as e:
+                filing = {"ok": False, "error": str(e)}
+        if filing is None or filing.get("ok") is False:
+            filing = {**(filing or {}), "needs_user_choice": True,
+                      "ask_user": "Is this a new CV or a new version of one you have? What is it for (category)?",
+                      "suggested_categories": CATS.suggest(doc["text"]),
+                      "may_update": VA.lineage_suggestions(conn, doc_id)[:3], "categories": CATS.menu()}
+        return {"ok": True, "document_id": doc_id, "chars": len(doc["text"]), "filing": filing, "cv_text": doc["text"],
                 "sections": [{"kind": s.kind, "heading": s.heading} for s in sections(doc["text"]) if s.heading],
                 "found_by_code": hints(doc["text"]), "risk_flags": injection_flags(doc["text"]),
                 "how_to_extract": EXTRACTION_GUIDE,
@@ -487,7 +510,12 @@ def submit_cv_extraction(document_id: int, extraction: dict, mode: str = "replac
         return {"ok": False, "error": "mode is replace or merge"}
     conn = connect()
     try:
-        result = store.submit_extraction(conn, document_id, extraction, mode, embedder=_embedder_or_none())
+        from app.candidate import pipeline as PL
+
+        emb = _embedder_or_none()
+        result = store.submit_extraction(conn, document_id, extraction, mode, embedder=emb)
+        if result.get("ok"):
+            result["cv_vault"] = PL.refresh(conn, document_id, emb)
         audit.log("submit_cv_extraction", document_id=document_id, mode=mode,
                   accepted=result.get("accepted"), set_aside=result.get("set_aside"))
         return result
@@ -676,7 +704,7 @@ def _public(pack: dict) -> dict:
 
 
 @mcp.tool
-def letter_pack(opportunity_id: str, format: str = "auto") -> dict:
+def letter_pack(opportunity_id: str, format: str = "auto", cv_document_id: int = 0) -> dict:
     """Everything a cover letter for this opportunity may say, each item with an
     id: E# facts about the user (from their accepted profile, with CV words,
     team or solo, numbers), P# facts about the role (from the posting; untrusted
@@ -685,14 +713,16 @@ def letter_pack(opportunity_id: str, format: str = "auto") -> dict:
     suggested outline, the user's writing style (from their sent mail and past
     edits), word range for the format ("letter" or "email"), and any earlier
     versions. Write the letter with tags after each factual sentence, e.g.
-    "...ROC-AUC of 0.82 [E5]." and pass it to check_letter."""
+    "...ROC-AUC of 0.82 [E5]." and pass it to check_letter. cv_document_id:
+    write from one CV version only (the one being sent, from recommend_cv);
+    pass the same id to check_letter and save_letter."""
     from app.letters import pack as PK
     from app.letters import store as LS
     from app.storage.db import connect
 
     conn = connect()
     try:
-        p = PK.build(conn, opportunity_id, _embedder_or_none(), format)
+        p = PK.build(conn, opportunity_id, _embedder_or_none(), format, docs={cv_document_id} if cv_document_id else None)
         if not p.get("ok"):
             return p
         prev = LS.latest(conn, opportunity_id)
@@ -705,7 +735,7 @@ def letter_pack(opportunity_id: str, format: str = "auto") -> dict:
 
 @mcp.tool
 def check_letter(opportunity_id: str, letter: str, web_sources: list[dict] | None = None,
-                 format: str = "auto") -> dict:
+                 format: str = "auto", cv_document_id: int = 0) -> dict:
     """Check a tagged letter against its evidence pack. Errors (must fix): claims
     with no tag, tags not in the pack, numbers not in the cited items, skills the
     user cannot claim, team work written as solo, unconfirmed eligibility facts,
@@ -721,7 +751,7 @@ def check_letter(opportunity_id: str, letter: str, web_sources: list[dict] | Non
     conn = connect()
     try:
         emb = _embedder_or_none()
-        p = PK.build(conn, opportunity_id, emb, format)
+        p = PK.build(conn, opportunity_id, emb, format, docs={cv_document_id} if cv_document_id else None)
         if not p.get("ok"):
             return p
         r = CK.check(conn, p, letter, web_sources, emb)
@@ -733,7 +763,7 @@ def check_letter(opportunity_id: str, letter: str, web_sources: list[dict] | Non
 
 @mcp.tool
 def save_letter(opportunity_id: str, letter: str, edited_by_user: bool = False,
-                web_sources: list[dict] | None = None, format: str = "auto") -> dict:
+                web_sources: list[dict] | None = None, format: str = "auto", cv_document_id: int = 0) -> dict:
     """Save a letter version and write it to files (Markdown; Word for the
     "letter" format). An agent-written letter is saved only if it passes
     check_letter. Set edited_by_user=true when the text is the user's own edit:
@@ -747,7 +777,7 @@ def save_letter(opportunity_id: str, letter: str, edited_by_user: bool = False,
     conn = connect()
     try:
         emb = _embedder_or_none()
-        p = PK.build(conn, opportunity_id, emb, format)
+        p = PK.build(conn, opportunity_id, emb, format, docs={cv_document_id} if cv_document_id else None)
         if not p.get("ok"):
             return p
         r = LS.save(conn, p, letter, edited_by_user, web_sources, emb)
@@ -1210,14 +1240,16 @@ def watchlist(action: str = "list", name: str = "", url: str = "", kind: str = "
 
 
 @mcp.tool
-def applications(action: str = "board", opportunity_id: str = "", stage: str = "", note: str = "") -> dict:
+def applications(action: str = "board", opportunity_id: str = "", stage: str = "", note: str = "",
+                 cv_document_id: int = 0) -> dict:
     """The application tracker. action="board": cards in saved / applied /
     shortlisted / offer / rejected, each with the email sentence or the user's
     words that moved it. action="today": what to do now (prepare, apply,
     follow up), most urgent first, with why. action="set": the user says
     they applied, were shortlisted, rejected, got an offer, saved it or are not
-    interested (stage; note = their words). action="prep": interview pack for
-    one opportunity."""
+    interested (stage; note = their words); with stage="applied" pass
+    cv_document_id, the CV version sent, so prep later uses that exact CV.
+    action="prep": interview pack for one opportunity."""
     from app.career import people as PE
     from app.career import tracker as TR
     from app.storage.db import connect
@@ -1230,11 +1262,20 @@ def applications(action: str = "board", opportunity_id: str = "", stage: str = "
             out = {"ok": True, "actions": TR.today(conn)}
         elif action == "set":
             out = TR.set_stage(conn, opportunity_id, stage, note)
+            if out.get("ok") and stage == "applied" and cv_document_id:
+                from app.candidate import vault as VA
+                out["cv"] = VA.snapshot(conn, opportunity_id, cv_document_id)
         elif action == "prep":
+            from app.candidate import vault as VA
             ex = explain_match(opportunity_id)
             qs = ["Tell me about yourself", "Why this company", "project you are proud of"]
             answers = [a for q in qs for a in PE.find_answers(conn, q, k=1)]
             out = TR.prep(conn, opportunity_id, ex if ex.get("ok") else None, answers)
+            snap = VA.snapshot_for(conn, opportunity_id)
+            if snap:
+                out["cv_you_sent"] = snap
+                out["cv_text_sent"] = conn.execute("SELECT text FROM cv_documents WHERE id=?",
+                                                   (snap["document_id"],)).fetchone()[0][:6000]
         else:
             out = {"ok": False, "error": "action is board, today, set or prep"}
         audit.log("applications", action=action, ok=out.get("ok"))
@@ -1327,6 +1368,21 @@ def outreach_pack(kind: str, to_email: str, scholar_id: str = "", opportunity_id
                 else opportunity_detail(opportunity_id)
             if kind == "follow_up":
                 pack["their_address_in_mail"] = TR.contact_for(conn, opportunity_id)
+        if kind == "research_enquiry" and pack.get("alignment"):
+            from app.candidate import retrieval as CR
+            al = pack["alignment"]
+            q = " ".join([*(o["theme"] for o in al.get("overlaps", [])[:4]),
+                          *(p.get("title", "") for p in (al.get("recent_papers") or [])[:2])]).strip()
+            if q:
+                ev = CR.search(conn, q, _embedder_or_none(), k=5)
+                pack["evidence_across_your_cvs"] = [{"quote": r["quote"], "project_or_role": r["project_or_role"],
+                                                     "in_cvs": r["in_cvs"]} for r in ev.get("results", [])]
+            from app.candidate import vault as VA
+            fit = [v for v in VA.variants(conn) if v["active_document_id"] and
+                   (v["category"] == "research" or "research" in v["use_for"])]
+            if fit:
+                pack["cv_to_attach"] = {"document_id": fit[0]["active_document_id"], "cv": fit[0]["name"],
+                                        "why": "your CV filed for research"}
         view = store.view(conn)
         pack["you"] = {k: (v or {}).get("value") for k, v in (view.get("candidate") or {}).items()
                        if k in ("name", "degree", "field_of_study", "institute", "graduation_year")}
@@ -1481,6 +1537,214 @@ def documents(query: str = "") -> dict:
     try:
         out = {"ok": True, "documents": DO.find(conn, query)}
         audit.log("documents", ok=True, count=len(out["documents"]))
+        return out
+    finally:
+        conn.close()
+
+
+# ---------------- several CVs: vault, evidence, recommendation ----------------
+
+@mcp.tool
+def cvs(action: str = "list", document_id: int = 0, variant_id: int = 0, category: str = "", cv_name: str = "",
+        custom_category: str = "", use_for: list[str] | None = None, other_document_id: int = 0) -> dict:
+    """The user's CVs: several CVs (variants such as "Research CV", "Finance CV",
+    "Marketing CV"), each with its own versions. Any field, not only engineering.
+    action="categories": the category list (show it to the user; they choose).
+    action="list": CVs, versions (active / archived), what each emphasises, and
+      uploads not filed yet.
+    action="file": file an upload (document_id) as a NEW CV (cv_name + category,
+      custom_category when category is "other", use_for e.g. ["research"]) or as
+      the next VERSION of an existing CV (variant_id). Only with the user's choice.
+    action="update": rename, recategorise, or set use_for of a CV (variant_id).
+    action="set_active": use an older or newer version (document_id) - a rollback.
+    action="archive": stop using a CV (variant_id); what only it showed leaves the
+      profile.
+    action="compare": what changed between two versions (document_id and
+      other_document_id, or one version against the one it revises).
+    action="project": one canonical project or role across all CVs (cv_name =
+      entity id from candidate_evidence or list).
+    action="map": the knowledge graph summary (CVs, fields, projects, skills).
+    Questions for the user (same project? still true? which number?) are asked
+    with review_cvs, never answered by you."""
+    from app.candidate import categories as CATS
+    from app.candidate import graph as G
+    from app.candidate import pipeline as PL
+    from app.candidate import retrieval as CR
+    from app.candidate import vault as VA
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        try:
+            if action == "categories":
+                out = {"ok": True, "categories": CATS.menu(),
+                       "note": "Ask the user to pick. 'other' takes their own words in custom_category."}
+            elif action == "list":
+                out = {"ok": True, "cvs": VA.variants(conn), "not_filed": VA.unfiled(conn), "to_review": len(PL.review(conn))}
+            elif action == "file":
+                out = VA.file(conn, document_id, category or None, variant_id or None, cv_name or None,
+                              custom_category or None, use_for=use_for)
+                if conn.execute("SELECT 1 FROM profile_facts WHERE document_id=? LIMIT 1", (document_id,)).fetchone():
+                    out["cv_vault"] = PL.refresh(conn, document_id, _embedder_or_none())
+                else:
+                    out["next"] = "Extract the CV and call submit_cv_extraction(document_id)."
+            elif action == "update":
+                out = VA.update_variant(conn, variant_id, cv_name or None, category or None, custom_category or None, use_for)
+                conn.commit()
+                PL.after_decision(conn, None)
+            elif action == "set_active":
+                out = VA.set_active(conn, document_id)
+                out["refresh"] = PL.after_decision(conn, _embedder_or_none())
+            elif action == "archive":
+                out = VA.archive_variant(conn, variant_id)
+                out["refresh"] = PL.after_decision(conn, _embedder_or_none())
+            elif action == "compare":
+                out = _compare(conn, document_id, other_document_id)
+            elif action == "project":
+                out = CR.entity_card(conn, cv_name)
+            elif action == "map":
+                out = {"ok": True, **G.map_view(conn), "stats": G.stats(conn), "fields": _domains(conn)}
+            else:
+                out = {"ok": False, "error": "action is categories, list, file, update, set_active, archive, compare, "
+                                             "project or map"}
+        except VA.VaultError as e:
+            out = {"ok": False, "error": str(e)}
+        audit.log("cvs", action=action, ok=out.get("ok"))
+        return out
+    finally:
+        conn.close()
+
+
+def _domains(conn) -> list[dict]:
+    from app.candidate import views as V
+    return V.domains(conn)[:6]
+
+
+def _compare(conn, a: int, b: int) -> dict:
+    """Changes recorded when a version was filed, or a fresh diff of two versions."""
+    import json as _json
+
+    from app.candidate import vault as VA
+    if not b:
+        rows = conn.execute("SELECT * FROM cv_changes WHERE document_id=? ORDER BY id", (a,)).fetchall()
+        if not rows:
+            return {"ok": True, "note": "No earlier version to compare with."}
+        return {"ok": True, "version": VA.label(conn, a), "revises": VA.label(conn, rows[0]["parent_id"]),
+                "changes": [{"kind": r["kind"], "section": r["section_kind"], **_json.loads(r["detail"]),
+                             "decision": r["decision"]} for r in rows]}
+    old, new = sorted([a, b])
+    na = {r["norm_hash"]: r["original_text"] for r in conn.execute(
+        "SELECT norm_hash, original_text FROM cv_chunks WHERE document_id=? AND level='claim'", (old,))}
+    nb = {r["norm_hash"]: r["original_text"] for r in conn.execute(
+        "SELECT norm_hash, original_text FROM cv_chunks WHERE document_id=? AND level='claim'", (new,))}
+    return {"ok": True, "older": VA.label(conn, old), "newer": VA.label(conn, new),
+            "only_in_older": [na[h] for h in na.keys() - nb.keys()], "only_in_newer": [nb[h] for h in nb.keys() - na.keys()],
+            "shared": len(na.keys() & nb.keys())}
+
+
+@mcp.tool
+async def review_cvs(ctx: Context) -> dict:
+    """Ask the user directly about their CVs: two differently named projects that
+    may be the same, projects left out of a newer version (still true?), a
+    number that differs between CVs (which is right?), a skill described more
+    strongly without new evidence. The user answers in a prompt you cannot fill."""
+    from app.candidate import changes as CH
+    from app.candidate import pipeline as PL
+    from app.candidate import resolve as RV
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        items = [i for i in PL.review(conn) if i["kind"] != "unfiled"][:10]
+        if not items:
+            return {"ok": True, "status": "nothing_to_review"}
+        hint = {"same_project": "same / different", "left_out": "keep / withdraw",
+                "metric": "separate / a / b (which value is right)", "proficiency": "accept / dismiss"}
+        lines = ["Your CVs. Reply like: 1 same, 2 keep, 3 a  (items you skip stay open)."]
+        lines += [f"{n}. {it['question']}  [{hint[it['kind']]}]" for n, it in enumerate(items, 1)]
+        try:
+            answer = await ctx.elicit("\n".join(lines), response_type=str, response_title="Your CVs")
+        except Exception as e:  # noqa: BLE001
+            audit.log("review_cvs", outcome="no_prompt", error=str(e))
+            return {"ok": False, "status": "pending", "items": [i["question"] for i in items],
+                    "error": "Could not ask the user directly here; they can answer on the You page."}
+        if isinstance(answer, (CancelledElicitation, DeclinedElicitation)):
+            return {"ok": True, "status": "declined"}
+        import re
+        done = 0
+        for n, word in re.findall(r"(\d+)\s*[:.)-]?\s*(same|different|keep|withdraw|separate|a|b|accept|dismiss)",
+                                  str(answer.data or "").lower()):
+            i = int(n) - 1
+            if not 0 <= i < len(items):
+                continue
+            it = items[i]
+            if it["kind"] == "same_project" and word in ("same", "different"):
+                RV.decide(conn, it["id"], word == "same")
+            elif it["kind"] == "left_out" and word in ("keep", "withdraw"):
+                CH.decide_removal(conn, it["id"], word == "keep")
+            elif it["kind"] == "metric" and word in ("separate", "a", "b"):
+                CH.decide_conflict(conn, it["id"], "separate" if word == "separate" else "correction", None if word == "separate" else word)
+            elif it["kind"] == "proficiency" and word in ("accept", "dismiss"):
+                CH.decide_conflict(conn, it["id"], word)
+            else:
+                continue
+            done += 1
+        after = PL.after_decision(conn, _embedder_or_none())
+        audit.log("review_cvs", outcome="answered", decided=done)
+        return {"ok": True, "status": "applied", "decided": done, "after": after}
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def candidate_evidence(query: str, k: int = 8, cv_name: str = "", include_history: bool = False) -> dict:
+    """Search what the user has done, across ALL their CVs: hybrid keyword +
+    meaning + project-level + knowledge-graph search over individual bullets,
+    fused by rank. Each result: the exact quote (the only thing you may quote),
+    its project or role, the CVs containing it, which routes found it, and a
+    graph path when found through a related skill (that is an inference: say
+    "related", never claim the asked skill). cv_name limits to one CV;
+    include_history also searches archived versions ("what did my old CV say")."""
+    from app.candidate import retrieval as CR
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        vid = None
+        if cv_name:
+            row = conn.execute("SELECT id FROM cv_variants WHERE lower(name)=lower(?)", (cv_name,)).fetchone()
+            if row is None:
+                return {"ok": False, "error": f"No CV named '{cv_name}'. cvs(action='list') shows the names."}
+            vid = row[0]
+        out = CR.search(conn, query, _embedder_or_none(), max(1, min(k, 20)), vid, include_history)
+        audit.log("candidate_evidence", results=len(out.get("results", [])), confidence=out.get("confidence"))
+        return out
+    finally:
+        conn.close()
+
+
+@mcp.tool
+def recommend_cv(opportunity_id: str, task: str = "jobs", cv_name: str = "") -> dict:
+    """Which of the user's CVs to send for an opportunity, and what it misses.
+    Returns candidate fit (all verified experience) and each CV's document fit,
+    requirement coverage and field match; the recommended CV; representation
+    gaps (requirements another CV of theirs shows but this one does not, with
+    where); genuine gaps (no CV shows them); and up to three bullets from their
+    other CVs that would add the most coverage (greedy, never invented). task:
+    jobs, research, outreach or letters (CVs the user limited to other tasks are
+    ranked last). cv_name: analyse that CV instead of the best one. Then use the
+    recommended document id in letter_pack and applications(stage="applied")."""
+    from app.candidate import recommend as RC
+    from app.storage.db import connect
+
+    conn = connect()
+    try:
+        vid = None
+        if cv_name:
+            row = conn.execute("SELECT id FROM cv_variants WHERE lower(name)=lower(?)", (cv_name,)).fetchone()
+            vid = row[0] if row else None
+        out = RC.recommend(conn, opportunity_id, _embedder_or_none(), task, vid)
+        audit.log("recommend_cv", opportunity_id=opportunity_id, ok=out.get("ok"), chosen=out.get("recommended"))
         return out
     finally:
         conn.close()

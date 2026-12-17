@@ -4,8 +4,15 @@ One profile per installation, in the local database (backend/data, not in git).
 A fact is used only when accepted: source_matched (quoted from the CV),
 user_stated (the user typed it) or user_confirmed (the user approved it in a
 review prompt that Hermes cannot answer for them). unverified and conflicting
-facts are kept, shown and asked about, but not used. A new CV replaces the CV
-facts; what the user said directly is kept.
+facts are kept, shown and asked about, but not used. What the user said
+directly is always kept.
+
+Several CVs (app/candidate): each upload is filed as a version of a CV the user
+named and categorised. A new version replaces the facts of the versions before
+it (parked, so rollback restores them); facts of other CVs stay. Facts are
+returned under canonical entity names, so the same project described in three
+CVs under three names is one project here. An upload not yet filed behaves as
+before: it replaces the facts of other unfiled uploads.
 """
 import hashlib
 import json
@@ -72,10 +79,15 @@ def submit_extraction(conn, doc_id: int, extraction: dict, mode: str = "replace"
         return {"ok": False, "error": f"No CV document {doc_id}. Call load_cv first."}
     cv = _cv(row)
     facts, problems = verify_extraction(cv, extraction, conn, embedder)
+    filed = row["variant_id"] is not None if "variant_id" in row.keys() else False
     with conn:
-        if mode == "replace":
-            conn.execute("UPDATE profile_facts SET active=0 WHERE source='cv'")
-            conn.execute("UPDATE skill_mentions SET active=0 WHERE source='cv'")
+        if mode == "replace" and filed:
+            conn.execute("UPDATE profile_facts SET active=0 WHERE source='cv' AND document_id=?", (doc_id,))
+            conn.execute("UPDATE skill_mentions SET active=0 WHERE source='cv' AND document_id=?", (doc_id,))
+        elif mode == "replace":
+            unfiled = "(SELECT id FROM cv_documents WHERE variant_id IS NULL)"
+            conn.execute(f"UPDATE profile_facts SET active=0 WHERE source='cv' AND document_id IN {unfiled}")
+            conn.execute(f"UPDATE skill_mentions SET active=0 WHERE source='cv' AND document_id IN {unfiled}")
         else:
             for et, ek, fd in _touched(extraction) | {(f["entity_type"], f["entity_key"], f["field"]) for f in facts}:
                 conn.execute("UPDATE profile_facts SET active=0 WHERE source='cv' AND document_id=? AND entity_type=? "
@@ -226,11 +238,43 @@ def save_github(conn, project: str, evidence: dict) -> None:
 
 # ---------------- reading ----------------
 
-def facts(conn, accepted_only=False) -> list[dict]:
-    sql = "SELECT * FROM profile_facts WHERE active=1"
+def _canon(conn) -> dict:
+    try:
+        from app.candidate.resolve import canonical_map
+        return canonical_map(conn)
+    except Exception:  # noqa: BLE001 - before the vault tables exist
+        return {}
+
+
+def _canonicalise(rows: list[dict], canon: dict) -> list[dict]:
+    """Show facts under their canonical project/role name, once per distinct value."""
+    if not canon:
+        return rows
+    out, seen = [], set()
+    for f in rows:
+        c = canon.get((f.get("document_id"), f["entity_type"], f["entity_key"]))
+        if c:
+            f = {**f, "entity_key_raw": f["entity_key"], "entity_key": c["name"], "entity_id": c["entity_id"]}
+            key = (f["entity_type"], f["entity_key"], f["field"], json.dumps(f["value"], sort_keys=True, default=str))
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(f)
+    return out
+
+
+def facts(conn, accepted_only=False, docs: set | None = None) -> list[dict]:
+    """Active facts. docs: only these CV versions (plus what the user said), to
+    see the profile as one CV shows it."""
+    sql, args = "SELECT * FROM profile_facts WHERE active=1", []
     if accepted_only:
         sql += f" AND status IN {ACCEPTED}"
-    return [_row_fact(r) for r in conn.execute(sql + " ORDER BY created_at, rowid")]
+    if docs is not None:
+        ids = sorted(docs) or [-1]
+        sql += f" AND (document_id IS NULL OR document_id IN ({','.join('?' * len(ids))}))"
+        args += ids
+    rows = [_row_fact(r) for r in conn.execute(sql + " ORDER BY created_at, rowid", args)]
+    return _canonicalise(rows, _canon(conn))
 
 
 def github_rows(conn) -> dict[str, dict]:
@@ -238,13 +282,19 @@ def github_rows(conn) -> dict[str, dict]:
             for r in conn.execute("SELECT project, data FROM github_evidence")}
 
 
-def evidence_items(conn) -> list[dict]:
-    """All accepted evidence of skills, for the background roll-up."""
-    items = []
+def evidence_items(conn, docs: set | None = None) -> list[dict]:
+    """All accepted evidence of skills, for the background roll-up (optionally as
+    one CV shows it). Project and role names are canonical across CVs."""
+    items, canon = [], _canon(conn)
     for r in conn.execute("SELECT * FROM skill_mentions WHERE active=1 AND skill_id IS NOT NULL AND decision IN ('auto','confirmed')"):
-        items.append({"skill_id": r["skill_id"], "entity_type": r["entity_type"], "entity_key": r["entity_key"],
+        if docs is not None and r["document_id"] is not None and r["document_id"] not in docs:
+            continue
+        c = canon.get((r["document_id"], r["entity_type"], r["entity_key"]))
+        items.append({"skill_id": r["skill_id"], "entity_type": r["entity_type"],
+                      "entity_key": c["name"] if c else r["entity_key"],
                       "assertion": r["assertion"], "source": r["source"], "raw": r["raw"]})
-    for f in facts(conn, accepted_only=True):
+    accepted = facts(conn, accepted_only=True, docs=docs)
+    for f in accepted:
         if f["field"] == "skill":
             v = f["value"]
             weak = f.get("method") == "inferred" and f["status"] != "user_confirmed"
@@ -258,8 +308,12 @@ def evidence_items(conn) -> list[dict]:
                 if link["decision"] == "auto":
                     items.append({"skill_id": link["skill_id"], "entity_type": "project", "entity_key": f["entity_key"],
                                   "assertion": "used", "source": "cv", "raw": f["value"]})
-    roles = {f["entity_key"].lower() for f in facts(conn, True) if f["field"] == "contribution_role"}
+    roles = {f["entity_key"].lower() for f in accepted if f["field"] == "contribution_role"}
+    shown = {f["entity_key"].lower() for f in accepted if f["entity_type"] == "project"} | \
+        {str(f.get("entity_key_raw", "")).lower() for f in accepted if f["entity_type"] == "project"}
     for project, gh in github_rows(conn).items():
+        if docs is not None and project not in shown:
+            continue
         contribution = gh.get("contribution", "unknown")
         if contribution in ("not_found", "unknown") and project in roles:
             contribution = "team_stated"
